@@ -60,6 +60,21 @@ internal static class Protocol
     internal const int MaxResponse = 64 * 1024 * 1024;
     internal const int MaxEdits = 50;
     internal const int MaxMemo = 4096;
+    internal const string SocketPath = "/vrcx/sync";
+
+    internal static bool IsDomain(string name)
+    {
+        if (name.Length > 253 || IPAddress.TryParse(name, out _)) return false;
+        var labels = name.Split('.');
+        if (labels.Length < 2 || labels[^1].Length < 2 || !char.IsAsciiLetter(labels[^1][0])) return false;
+        foreach (var label in labels)
+        {
+            if (label.Length is 0 or > 63 || label[0] == '-' || label[^1] == '-') return false;
+            foreach (var ch in label)
+                if (!char.IsAsciiLetterOrDigit(ch) && ch != '-') return false;
+        }
+        return true;
+    }
 
     internal static bool IsLan(IPAddress ip)
     {

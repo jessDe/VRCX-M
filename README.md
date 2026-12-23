@@ -1,6 +1,6 @@
 # VRCX Server
 
-[Docker setup, pairing, optional VRChat tracking and backups](SERVER.md)
+[Cloudflare Tunnel setup](SERVER.md#cloudflare-tunnel) · [LAN setup](SERVER.md#lan) · [Pairing](SERVER.md#connect-both-clients) · [Optional VRChat tracking](SERVER.md#optional-always-on-tracking)
 
 This branch runs a headless VRCX sync service. Use the **PC** and **Mobile** branches for the matching clients. The upstream desktop documentation follows.
 

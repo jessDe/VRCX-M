@@ -1,0 +1,42 @@
+services:
+  server:
+    build: .
+    restart: unless-stopped
+    init: true
+    environment:
+      VRCX_DOMAIN: ${VRCX_DOMAIN:?Set VRCX_DOMAIN to the public hostname}
+      VRCX_ACCOUNT: ${VRCX_ACCOUNT:?Set VRCX_ACCOUNT to your VRChat user ID}
+      VRCX_TRACKING: ${VRCX_TRACKING:-false}
+    networks:
+      default:
+        aliases: [vrcx-origin]
+    volumes:
+      - vrcx-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+  cloudflared:
+    profiles: [tunnel]
+    # cloudflared 2026.12.2
+    image: cloudflare/cloudflared@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
+    command: tunnel --no-autoupdate run --token-file /run/secrets/tunnel_token
+    restart: unless-stopped
+    depends_on:
+      server:
+        condition: service_healthy
+    secrets: [tunnel_token]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+secrets:
+  tunnel_token:
+    file: ./cloudflared-token.txt
+
+volumes:
+  vrcx-data:

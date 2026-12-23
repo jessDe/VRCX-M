@@ -17,7 +17,7 @@ namespace VRCX.Sync;
 internal sealed class SyncServer : IDisposable
 {
     private readonly CancellationTokenSource stop = new();
-    private readonly TcpListener listener;
+    private readonly TcpListener? listener;
     private readonly X509Certificate2 certificate;
     private readonly string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     private readonly string account;
@@ -57,13 +57,12 @@ internal sealed class SyncServer : IDisposable
         }
     }
 
-    internal SyncServer(IPAddress address, int port, string account, string connectionString,
+    internal SyncServer(IPAddress? address, int port, string account, string connectionString,
         X509Certificate2? identity = null, string? secret = null, IPAddress? advertised = null)
     {
         DatabaseMerge.Prefix(account);
         this.account = account;
         database = new(connectionString, account);
-        listener = new TcpListener(address, port);
         headless = identity != null;
         if (headless)
         {
@@ -77,14 +76,22 @@ internal sealed class SyncServer : IDisposable
             using var cert = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(30));
             certificate = X509CertificateLoader.LoadPkcs12(cert.Export(X509ContentType.Pfx), null);
         }
+        if (address == null)
+        {
+            // In tunnel mode Kestrel owns the only listener.
+            Code = "";
+            Completion = Task.CompletedTask;
+            return;
+        }
+        listener = new TcpListener(address, port);
         try { listener.Start(4); }
         catch { certificate.Dispose(); throw; }
         var endpoint = (IPEndPoint)listener.LocalEndpoint;
         Code = $"vrcx{(headless ? 3 : 2)}|{advertised ?? address}|{endpoint.Port}|{certificate.GetCertHashString(HashAlgorithmName.SHA256)}|{token}|{account}";
-        Completion = Task.Run(Run);
+        Completion = Task.Run(() => Run(listener));
     }
 
-    private async Task Run()
+    private async Task Run(TcpListener listener)
     {
         var sessions = new System.Collections.Generic.List<Task>();
         try
@@ -111,12 +118,17 @@ internal sealed class SyncServer : IDisposable
     private async Task Serve(TcpClient client)
     {
         using var connection = client;
+        await ServeStream(client.GetStream(), stop.Token);
+    }
+
+    internal async Task ServeStream(System.IO.Stream transport, CancellationToken aborted)
+    {
         try
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token, aborted);
             timeout.CancelAfter(TimeSpan.FromSeconds(10));
             var ct = timeout.Token;
-            using var tls = new SslStream(client.GetStream());
+            using var tls = new SslStream(transport, leaveInnerStreamOpen: true);
             await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
             {
                 ServerCertificate = certificate
@@ -163,6 +175,7 @@ internal sealed class SyncServer : IDisposable
     public void Dispose()
     {
         stop.Cancel();
-        listener.Stop();
+        if (listener == null) certificate.Dispose();
+        else listener.Stop();
     }
 }

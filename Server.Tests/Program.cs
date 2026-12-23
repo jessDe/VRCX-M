@@ -10,6 +10,11 @@ try
     var state = new State(dir.FullName, "usr_1", IPAddress.Parse("192.168.10.11"));
     state.Initialize();
     var code = state.Code();
+    var tunnel = new State(dir.FullName, state.Account, IPAddress.Loopback, "sync.example.com");
+    var publicPeer = Pairing.Parse(tunnel.Code());
+    if (publicPeer.Domain != tunnel.Domain || publicPeer.Port != 443 || !publicPeer.IsServer ||
+        publicPeer.Token != Pairing.Parse(code).Token || !publicPeer.Pin.SequenceEqual(Pairing.Parse(code).Pin))
+        throw new Exception("Tunnel pairing changed the server identity");
     state.Initialize();
     if (state.Code() != code || !Pairing.Parse(code).IsServer) throw new Exception("Lost pairing after restart");
     state.Rotate();

@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Server.Tests" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Compile Include="../Sync/*.cs" />
     <Compile Include="../Dotnet/MobileSync/SyncServer.cs;../Dotnet/MobileSync/SyncDatabase.cs" />
     <EmbeddedResource Include="../src/services/database/index.js" LogicalName="schema.js" />

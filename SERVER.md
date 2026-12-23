@@ -2,7 +2,46 @@
 
 Run one private VRCX database per VRChat account. Both clients connect directly to Docker over pinned TLS. Each keeps a local database, so either can go offline and sync later. Optional tracking records live VRChat friend activity even when both clients are closed. The server runs headlessly. Use the PC and Mobile apps for the interface.
 
-## Start the server
+Choose **Cloudflare Tunnel** for access away from home or **LAN** for local access. Both modes use the same named volume when run from the same directory with the same Compose project name. Back up the volume before switching. Stop the previous service with `docker compose down` before editing `.env`. Never use `down -v` during migration. Re-pair both clients after switching.
+
+## Cloudflare Tunnel
+
+Use the updated PC and Mobile apps (Mobile 1.3 or later). Choose a dedicated hostname in a domain you manage in Cloudflare, for example `sync.example.com`. This setup also works with the root domain if nothing else uses it.
+
+1. Copy `.env.example` to `.env` if needed. Set `VRCX_ACCOUNT` to your full VRChat `usr_...` ID. Keep your existing tracking preference. Enable these lines in `.env` and replace the hostname.
+
+   ```dotenv
+   COMPOSE_FILE=compose.cloudflare.yaml
+   VRCX_DOMAIN=sync.example.com
+   COMPOSE_PROFILES=tunnel
+   ```
+
+2. In Cloudflare, create a remotely managed [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/) with a **cloudflared** connector. Save only its tunnel token in `cloudflared-token.txt` next to the Compose file. Keep this file private. The container reads it as a secret. On Linux, ensure container UID 65532 can read the file, for example by setting its group to 65532 with mode 0640.
+3. Add a published application route for the same hostname. Select **HTTP** and enter **vrcx-origin:8080** as the service. Leave path and HTTP Host Header override empty. Keep [WebSockets](https://developers.cloudflare.com/network/websockets/) enabled. Use a dedicated hostname without interactive Cloudflare Access login or browser challenges on the WebSocket path. The native clients cannot complete browser challenges.
+4. Run these commands in the directory containing `.env` and wait for the connector to show healthy in Cloudflare.
+
+```sh
+docker compose up -d --build
+docker compose ps
+docker compose exec server dotnet VRCX.Server.dll pair
+```
+
+Follow **Connect both clients** below. Confirm the hostname in the phone prompt. A tunnel pairing starts with `vrcx4|`. LAN server codes start with `vrcx3|`. Test from mobile data by changing a memo on one client and selecting **Sync now** on the other.
+
+### Using an existing connector
+
+Leave `COMPOSE_PROFILES` unset and omit the token file when running your own connector. Choose one of these arrangements.
+
+- **Existing cloudflared Docker container** — Start the server with `docker compose up -d --build`. Attach the connector to the server's Compose network, for example `docker network connect <project>_default <connector-container>`. Add that network to the connector's Compose configuration to persist across recreations. Route to `http://vrcx-origin:8080`.
+- **Native cloudflared on the same host** — Set `COMPOSE_PATH_SEPARATOR=,` and `COMPOSE_FILE=compose.cloudflare.yaml,compose.host.yaml` in `.env`. This adds a loopback-only port. Run `docker compose up -d --build`. Route to `http://127.0.0.1:47854`.
+
+### What is exposed
+
+The bundled configuration publishes no Docker ports. No router port forwarding is required. Clients use `wss://sync.example.com/vrcx/sync` over port 443. Cloudflare sees connection metadata and terminates the outer WebSocket TLS. A second TLS connection inside it checks the server certificate against the QR before sending the pairing token or records. No sync secret is included in the URL or HTTP headers. The public endpoint accepts connection attempts from the internet. Keep the pairing code as private as a password. Rotate it if leaked. Consider rate limiting repeated upgrade attempts at the edge.
+
+Opening the hostname in a browser should return 404. Only the exact WebSocket route with the configured host is accepted. For connection failures, check that the hostname matches `VRCX_DOMAIN`, verify the service URL and Docker network, then check for Access redirects or challenges. Server health alone does not test the public route.
+
+## LAN
 
 Use the Server branch or extract the server source archive. Install Docker with Compose and use Linux containers. Give the Docker host a stable private IPv4 address. Use a separate Compose project and volume for each account.
 

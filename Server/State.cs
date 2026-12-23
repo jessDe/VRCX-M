@@ -7,11 +7,12 @@ using VRCX.Sync;
 
 namespace VRCX.Server;
 
-internal sealed class State(string root, string account, IPAddress host)
+internal sealed class State(string root, string account, IPAddress host, string? domain = null)
 {
     internal const int Port = 47853;
     internal string Account => account;
     internal IPAddress Host => host;
+    internal string? Domain => domain;
     internal string Connection => new SqliteConnectionStringBuilder
         { DataSource = Path.Combine(root, "vrcx.sqlite"), DefaultTimeout = 8 }.ToString();
     internal string FilePath(string name) => Path.Combine(root, name);
@@ -29,9 +30,16 @@ internal sealed class State(string root, string account, IPAddress host)
         var user = Environment.GetEnvironmentVariable("VRCX_ACCOUNT") ?? "";
         if (!user.StartsWith("usr_", StringComparison.Ordinal) || !Guid.TryParseExact(user[4..], "D", out _))
             throw new InvalidDataException("Set VRCX_ACCOUNT to your VRChat usr_ UUID.");
+        var root = Environment.GetEnvironmentVariable("VRCX_DATA") ?? "data";
+        if (Environment.GetEnvironmentVariable("VRCX_DOMAIN") is { Length: > 0 } name)
+        {
+            if (!Protocol.IsDomain(name))
+                throw new InvalidDataException("Set VRCX_DOMAIN to a hostname such as sync.example.com without URL, path or port.");
+            return new(root, user, IPAddress.Loopback, name);
+        }
         if (!IPAddress.TryParse(Environment.GetEnvironmentVariable("VRCX_HOST"), out var ip) || !Protocol.IsLan(ip))
             throw new InvalidDataException("Set VRCX_HOST to the private IPv4 address clients use to reach Docker.");
-        return new(Environment.GetEnvironmentVariable("VRCX_DATA") ?? "data", user, ip);
+        return new(root, user, ip);
     }
 
     internal void Initialize()
@@ -77,6 +85,7 @@ internal sealed class State(string root, string account, IPAddress host)
     internal string Code()
     {
         using var cert = Certificate();
-        return $"vrcx3|{host}|{Port}|{cert.GetCertHashString(HashAlgorithmName.SHA256)}|{Read("token")}|{account}";
+        var endpoint = domain == null ? $"vrcx3|{host}|{Port}" : $"vrcx4|{domain}|443";
+        return $"{endpoint}|{cert.GetCertHashString(HashAlgorithmName.SHA256)}|{Read("token")}|{account}";
     }
 }

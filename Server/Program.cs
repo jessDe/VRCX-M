@@ -49,8 +49,9 @@ try
         default: throw new InvalidDataException("Use serve, pair, code, rotate, login, logout, status or health.");
     }
     state.Initialize();
-    using var server = new SyncServer(IPAddress.Any, State.Port, state.Account, state.Connection,
+    using var server = new SyncServer(state.Domain == null ? IPAddress.Any : null, State.Port, state.Account, state.Connection,
         state.Certificate(), state.Read("token"), state.Host);
+    var listener = state.Domain == null ? server.Completion : Tunnel.Run(state.Domain, server, ct);
     Console.WriteLine("VRCX sync ready. Run the pair command privately to connect devices.");
     var tracker = new Tracker(state);
     var background = tracking ? tracker.Run(ct) : Task.CompletedTask;
@@ -58,7 +59,7 @@ try
     {
         while (!ct.IsCancellationRequested)
         {
-            if (server.Completion.IsCompleted) throw new InvalidDataException("Sync listener stopped.");
+            if (listener.IsCompleted) throw new InvalidDataException("Sync listener stopped.");
             if (background.IsFaulted) throw new InvalidDataException("Activity tracker stopped.");
             state.Save("health", $"Sync: {server.Status}. VRChat tracking: {tracker.Status}.");
             await Task.Delay(TimeSpan.FromSeconds(5), ct);
@@ -67,9 +68,9 @@ try
     finally
     {
         shutdown.Cancel();
-        server.Dispose();
+        if (state.Domain == null) server.Dispose();
         File.Delete(state.FilePath("health"));
-        try { await Task.WhenAll(server.Completion, background); } catch (OperationCanceledException) { }
+        try { await Task.WhenAll(listener, background); } catch (OperationCanceledException) { }
     }
     return 0;
 }

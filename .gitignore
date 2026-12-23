@@ -1,5 +1,6 @@
 node_modules/
 .env
+cloudflared-token.txt
 /Server/bin/
 /Server/data/
 /Server.Tests/bin/
