@@ -21,7 +21,7 @@ permissions:
 jobs:
   package:
     runs-on: ${{ inputs.runner || 'macos-26-intel' }}
-    timeout-minutes: 45
+    timeout-minutes: 65
     defaults:
       run:
         working-directory: Mobile
@@ -45,7 +45,12 @@ jobs:
           dotnet-version: '10.0.109'
       - name: Install MAUI for iOS
         run: dotnet workload install maui-ios --version 10.0.109.1
+      - name: Build bundled mobile UI
+        working-directory: .
+        run: npm run build:mobile
       - name: Build and verify iPhone archive
+        env:
+          VRCX_UI_BUILT: '1'
         run: bash build-ipa.sh
       - uses: actions/upload-artifact@v6
         with:

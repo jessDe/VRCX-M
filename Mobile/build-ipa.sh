@@ -11,7 +11,10 @@ fi
 xcodebuild -version
 xcrun --sdk iphoneos --show-sdk-version
 dotnet --version
-(cd .. && npm run build:mobile)
+if [[ "${VRCX_UI_BUILT:-0}" != 1 ]]; then
+    (cd .. && npm run build:mobile)
+fi
+test -s wwwroot/mobile.html || { echo "Missing mobile UI build." >&2; exit 1; }
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 ipa="$work/VRCX-Mobile.ipa"
