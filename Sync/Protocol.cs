@@ -15,7 +15,8 @@ namespace VRCX.Sync;
 internal record Entry(string Kind, string Id, string Name, string Detail, string Groups, string Memo);
 internal record Activity(string Date, string Event, string Name);
 internal record Edit(string Kind, string Id, string Original, string Text);
-internal record Request(string Token, string Account, List<Edit> Edits, string? UserCode = null, bool Merge = false);
+internal record Request(string Token, string Account, List<Edit> Edits, string? UserCode = null, bool Merge = false,
+    bool Desktop = false);
 internal record Handshake(string Account, string? Peer = null);
 internal record MergePage(string Table, long Cursor, long After, bool More, List<string?[]> Rows);
 internal record Snapshot(string Account, List<Entry> Entries, List<Activity> Recent);

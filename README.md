@@ -1,3 +1,9 @@
+# VRCX Server
+
+[Docker setup, pairing, optional VRChat tracking and backups](SERVER.md)
+
+This branch runs a headless VRCX sync service. Use the **PC** and **Mobile** branches for the matching clients. The upstream desktop documentation follows.
+
 <div align="center">
 
 # <img src="https://raw.githubusercontent.com/vrcx-team/VRCX/master/images/VRCX.ico" width="64" height="64"> </img> VRCX

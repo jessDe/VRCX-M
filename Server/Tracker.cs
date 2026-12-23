@@ -1,0 +1,173 @@
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+using VRCX.Server.VRChat;
+using VRCX.Sync;
+
+namespace VRCX.Server;
+
+internal sealed class Tracker(State state)
+{
+    internal volatile string Status = "disabled";
+    private const string Session = "tracking.session";
+
+    internal static async Task Login(State state, CancellationToken ct)
+    {
+        if (state.Read(Session) != null) throw new InvalidDataException("Log out the existing tracker session first.");
+        using var api = new Api();
+        var device = await api.StartLogin(ct);
+        Console.WriteLine($"Open {device.Link} and verify the code {device.Code} for your server account.");
+        var interval = device.Interval;
+        while (DateTimeOffset.UtcNow < device.Expires)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(interval), ct);
+            try
+            {
+                if (!await api.CheckLogin(device, ct)) continue;
+                if (api.UserId != state.Account)
+                {
+                    await api.Send("logout", "PUT", ct: ct);
+                    throw new InvalidDataException("That account does not match VRCX_ACCOUNT.");
+                }
+                state.Save(Session, api.Session);
+                Console.WriteLine("Tracking authorized. Check status in a few seconds.");
+                return;
+            }
+            catch (ApiError ex) when (ex.Status == 429) { interval += 5; }
+        }
+        throw new InvalidDataException("Device approval expired. Run login again.");
+    }
+
+    internal static async Task Logout(State state, CancellationToken ct)
+    {
+        var cookie = state.Read(Session);
+        File.Delete(state.FilePath(Session));
+        if (cookie == null) return;
+        using var api = new Api();
+        try
+        {
+            await api.Restore(cookie, ct);
+            await api.Send("logout", "PUT", ct: ct);
+        }
+        catch (ApiError ex) when (ex.Status == 401) { }
+        catch { throw new InvalidDataException("Local tracking stopped. VRChat could not confirm session revocation."); }
+    }
+
+    internal async Task Run(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            var cookie = state.Read(Session);
+            if (cookie == null)
+            {
+                Status = "waiting for login";
+                await Task.Delay(3000, ct);
+                continue;
+            }
+            try
+            {
+                using var api = new Api();
+                Status = "connecting";
+                await api.Restore(cookie, ct);
+                if (api.UserId != state.Account) throw new InvalidDataException();
+                using var connection = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                var stream = Pipeline.Listen(api, connected =>
+                    Status = connected ? "connected" : "reconnecting", connection.Token, raw =>
+                {
+                    try { Record(raw, DateTime.UtcNow); }
+                    catch (SqliteException) { Status = "event write failed"; }
+                });
+                while (!stream.IsCompleted && state.Read(Session) == cookie)
+                    await Task.WhenAny(stream, Task.Delay(3000, ct));
+                connection.Cancel();
+                try { await stream; } catch (OperationCanceledException) when (connection.IsCancellationRequested) { }
+                if (!ct.IsCancellationRequested && state.Read(Session) == cookie)
+                    Status = "session rejected, run logout then login";
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+            catch (ApiError ex) when (ex.Status == 401) { Status = "expired, run logout then login"; }
+            catch (Exception) { Status = "unavailable, retrying"; }
+            for (int i = 0; i < 20 && state.Read(Session) == cookie; ++i) await Task.Delay(3000, ct);
+        }
+    }
+
+    // Only persist the fields used by VRCX. Never log the websocket URL or raw payload.
+    internal void Record(string raw, DateTime utc)
+    {
+        var envelope = JsonNode.Parse(raw);
+        var type = envelope.Text("type");
+        if (type is not ("friend-online" or "friend-offline" or "friend-location" or
+            "friend-update" or "friend-add" or "friend-delete")) return;
+        var content = envelope!["content"];
+        if (content is JsonValue) content = JsonNode.Parse(content.ToString());
+        if (content is not JsonObject obj) return;
+        var user = obj["user"];
+        var id = obj.Text("userId");
+        if (id.Length == 0) id = user.Text("id");
+        if (!id.StartsWith("usr_", StringComparison.Ordinal) || id.Length > 80) return;
+        var p = DatabaseMerge.Prefix(state.Account);
+        using var db = new SqliteConnection(state.Connection);
+        db.Open();
+        using var tx = db.BeginTransaction();
+        using var cmd = db.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.Parameters.AddWithValue("@id", id);
+        cmd.Parameters.AddWithValue("@at", utc.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture));
+        var display = user.Text("displayName");
+        if (display.Length == 0)
+        {
+            cmd.CommandText = $"SELECT display_name FROM {p}_friend_log_current WHERE user_id=@id";
+            display = cmd.ExecuteScalar()?.ToString() ?? id;
+        }
+        cmd.Parameters.AddWithValue("@name", display);
+        cmd.Parameters.AddWithValue("@location", obj.Text("location"));
+        cmd.Parameters.AddWithValue("@world", obj["world"].Text("name"));
+        if (display != id && type != "friend-delete")
+        {
+            cmd.CommandText = $"INSERT INTO {p}_friend_log_current(user_id,display_name) VALUES(@id,@name) ON CONFLICT(user_id) DO UPDATE SET display_name=excluded.display_name";
+            cmd.ExecuteNonQuery();
+        }
+        switch (type)
+        {
+            case "friend-online":
+            case "friend-offline":
+                cmd.Parameters.AddWithValue("@type", type == "friend-online" ? "Online" : "Offline");
+                cmd.CommandText = $"""
+                    INSERT INTO {p}_feed_online_offline(created_at,user_id,display_name,type,location,world_name,time,group_name)
+                    SELECT @at,@id,@name,@type,@location,@world,0,''
+                    WHERE (SELECT type FROM {p}_feed_online_offline WHERE user_id=@id ORDER BY created_at DESC LIMIT 1) IS NOT @type
+                    """;
+                break;
+            case "friend-location":
+                if (obj.Text("location") is "" or "traveling") return;
+                cmd.CommandText = $"""
+                    INSERT INTO {p}_feed_gps(created_at,user_id,display_name,location,world_name,previous_location,time,group_name)
+                    SELECT @at,@id,@name,@location,@world,coalesce(previous,''),0,''
+                    FROM (SELECT (SELECT location FROM {p}_feed_gps WHERE user_id=@id ORDER BY created_at DESC LIMIT 1) previous)
+                    WHERE previous IS NOT @location
+                    """;
+                break;
+            case "friend-update":
+                if (user.Text("status").Length == 0) return;
+                cmd.Parameters.AddWithValue("@status", user.Text("status"));
+                cmd.Parameters.AddWithValue("@desc", user.Text("statusDescription"));
+                cmd.CommandText = $"""
+                    INSERT INTO {p}_feed_status(created_at,user_id,display_name,status,status_description,previous_status,previous_status_description)
+                    SELECT @at,@id,@name,@status,@desc,coalesce(status,''),coalesce(status_description,'')
+                    FROM (SELECT 1) LEFT JOIN (SELECT status,status_description FROM {p}_feed_status WHERE user_id=@id ORDER BY created_at DESC LIMIT 1)
+                    WHERE status IS NOT @status OR status_description IS NOT @desc
+                    """;
+                break;
+            default:
+                cmd.Parameters.AddWithValue("@type", type == "friend-add" ? "Friend" : "Unfriend");
+                if (type == "friend-delete")
+                {
+                    cmd.CommandText = $"DELETE FROM {p}_friend_log_current WHERE user_id=@id";
+                    cmd.ExecuteNonQuery();
+                }
+                cmd.CommandText = $"INSERT INTO {p}_friend_log_history(created_at,user_id,display_name,type) VALUES(@at,@id,@name,@type)";
+                break;
+        }
+        cmd.ExecuteNonQuery();
+        tx.Commit();
+    }
+}

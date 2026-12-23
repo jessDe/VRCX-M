@@ -1,0 +1,17 @@
+**
+!Dockerfile
+!LICENSE
+!Server/
+!Server/**/*.cs
+!Server/*.csproj
+!Sync/
+!Sync/*.cs
+!Dotnet/
+!Dotnet/MobileSync/
+!Dotnet/MobileSync/*.cs
+!src/
+!src/services/
+!src/services/database/
+!src/services/database/index.js
+**/obj/
+**/bin/

@@ -1,0 +1,22 @@
+services:
+  server:
+    build: .
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${VRCX_HOST:?Set VRCX_HOST to the Docker host's private IPv4 address}:47853:47853/tcp"
+    environment:
+      VRCX_HOST: ${VRCX_HOST:?Set VRCX_HOST}
+      VRCX_ACCOUNT: ${VRCX_ACCOUNT:?Set VRCX_ACCOUNT to your VRChat user ID}
+      VRCX_TRACKING: ${VRCX_TRACKING:-false}
+    volumes:
+      - vrcx-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  vrcx-data:

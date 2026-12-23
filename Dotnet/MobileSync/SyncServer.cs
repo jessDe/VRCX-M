@@ -24,6 +24,8 @@ internal sealed class SyncServer : IDisposable
     private readonly SyncDatabase database;
     internal readonly ConcurrentDictionary<string, bool> Changed = new();
     internal string Code { get; }
+    internal Task Completion { get; }
+    private readonly bool headless;
     internal volatile string Status = "Waiting for phone";
     private readonly object loginLock = new();
     private string? pending;
@@ -55,86 +57,106 @@ internal sealed class SyncServer : IDisposable
         }
     }
 
-    internal SyncServer(IPAddress address, int port, string account, string connectionString)
+    internal SyncServer(IPAddress address, int port, string account, string connectionString,
+        X509Certificate2? identity = null, string? secret = null, IPAddress? advertised = null)
     {
         DatabaseMerge.Prefix(account);
         this.account = account;
         database = new(connectionString, account);
         listener = new TcpListener(address, port);
-        using var key = RSA.Create(2048);
-        var request = new CertificateRequest("CN=VRCX", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-        using var cert = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(30));
-        // Schannel needs a persisted key handle for server authentication.
-        certificate = X509CertificateLoader.LoadPkcs12(cert.Export(X509ContentType.Pfx), null);
+        headless = identity != null;
+        if (headless)
+        {
+            token = secret ?? throw new ArgumentNullException(nameof(secret));
+            certificate = identity!;
+        }
+        else
+        {
+            using var key = RSA.Create(2048);
+            var request = new CertificateRequest("CN=VRCX", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            using var cert = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(30));
+            certificate = X509CertificateLoader.LoadPkcs12(cert.Export(X509ContentType.Pfx), null);
+        }
         try { listener.Start(4); }
         catch { certificate.Dispose(); throw; }
         var endpoint = (IPEndPoint)listener.LocalEndpoint;
-        Code = $"vrcx2|{address}|{endpoint.Port}|{certificate.GetCertHashString(HashAlgorithmName.SHA256)}|{token}|{account}";
-        _ = Task.Run(Run);
+        Code = $"vrcx{(headless ? 3 : 2)}|{advertised ?? address}|{endpoint.Port}|{certificate.GetCertHashString(HashAlgorithmName.SHA256)}|{token}|{account}";
+        Completion = Task.Run(Run);
     }
 
     private async Task Run()
     {
+        var sessions = new System.Collections.Generic.List<Task>();
         try
         {
             while (!stop.IsCancellationRequested)
             {
-                using var client = await listener.AcceptTcpClientAsync(stop.Token);
-                try
-                {
-                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-                    timeout.CancelAfter(TimeSpan.FromSeconds(10));
-                    var ct = timeout.Token;
-                    using var tls = new SslStream(client.GetStream());
-                    await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
-                    {
-                        ServerCertificate = certificate
-                    }, ct);
-                    var bytes = await Protocol.Read(tls, Protocol.MaxRequest, ct);
-                    var request = JsonSerializer.Deserialize(bytes, SyncJson.Default.Request);
-                    if (request?.Account != account || request.Token is not { Length: 64 } ||
-                        !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(token),
-                            Encoding.UTF8.GetBytes(request.Token)) ||
-                        request.Edits is not { Count: <= Protocol.MaxEdits }) continue;
-                    timeout.CancelAfter(TimeSpan.FromSeconds(25));
-                    if (request.UserCode != null)
-                    {
-                        if (request.Merge || request.Edits.Count > 0) continue;
-                        OfferLogin(request.UserCode);
-                        await Protocol.Write(tls, JsonSerializer.SerializeToUtf8Bytes(
-                            new Handshake(account), SyncJson.Default.Handshake), 1024, ct);
-                        continue;
-                    }
-                    if (request.Merge)
-                    {
-                        Status = "Merging phone and PC history";
-                        using var db = database.Open();
-                        var merge = new DatabaseMerge(db, account);
-                        await Protocol.Write(tls, JsonSerializer.SerializeToUtf8Bytes(
-                            new Handshake(account, merge.Identity()), SyncJson.Default.Handshake), 1024, ct);
-                        await merge.Server(tls, timeout);
-                        if (merge.Changes > 0) Changed["@history"] = true;
-                        timeout.CancelAfter(TimeSpan.FromSeconds(25));
-                    }
-                    var data = database.Exchange(request.Edits, ct);
-                    foreach (var edit in request.Edits)
-                        if (edit.Kind == "Friend") Changed[edit.Id] = true;
-                    await Protocol.Write(tls, JsonSerializer.SerializeToUtf8Bytes(data, SyncJson.Default.Snapshot),
-                        Protocol.MaxResponse, ct);
-                    Status = $"Last sync at {DateTime.Now:T}";
-                }
-                catch (Exception ex)
-                {
-                    Status = $"Sync failed ({ex.GetType().Name})";
-                }
+                if (sessions.Count >= 4) await Task.WhenAny(sessions);
+                sessions.RemoveAll(task => task.IsCompleted);
+                var client = await listener.AcceptTcpClientAsync(stop.Token);
+                sessions.Add(Serve(client));
             }
         }
         catch (Exception) when (stop.IsCancellationRequested) { }
         catch (Exception ex) { Status = $"Listener stopped ({ex.GetType().Name})"; }
         finally
         {
+            stop.Cancel();
             listener.Stop();
+            await Task.WhenAll(sessions);
             certificate.Dispose();
+        }
+    }
+
+    private async Task Serve(TcpClient client)
+    {
+        using var connection = client;
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            var ct = timeout.Token;
+            using var tls = new SslStream(client.GetStream());
+            await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+            {
+                ServerCertificate = certificate
+            }, ct);
+            var bytes = await Protocol.Read(tls, Protocol.MaxRequest, ct);
+            var request = JsonSerializer.Deserialize(bytes, SyncJson.Default.Request);
+            if (request?.Account != account || request.Token is not { Length: 64 } ||
+                !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(token),
+                    Encoding.UTF8.GetBytes(request.Token)) ||
+                request.Edits is not { Count: <= Protocol.MaxEdits }) return;
+            timeout.CancelAfter(TimeSpan.FromSeconds(25));
+            if (request.UserCode != null)
+            {
+                if (headless || request.Merge || request.Edits.Count > 0) return;
+                OfferLogin(request.UserCode);
+                await Protocol.Write(tls, JsonSerializer.SerializeToUtf8Bytes(
+                    new Handshake(account), SyncJson.Default.Handshake), 1024, ct);
+                return;
+            }
+            if (request.Merge)
+            {
+                Status = "Merging phone and PC history";
+                using var db = database.Open();
+                var merge = new DatabaseMerge(db, account, headless && request.Desktop);
+                await Protocol.Write(tls, JsonSerializer.SerializeToUtf8Bytes(
+                    new Handshake(account, merge.Identity()), SyncJson.Default.Handshake), 1024, ct);
+                await merge.Server(tls, timeout);
+                if (!headless && merge.Changes > 0) Changed["@history"] = true;
+                timeout.CancelAfter(TimeSpan.FromSeconds(25));
+            }
+            var data = database.Exchange(request.Edits, ct);
+            foreach (var edit in request.Edits)
+                if (!headless && edit.Kind == "Friend") Changed[edit.Id] = true;
+            await Protocol.Write(tls, JsonSerializer.SerializeToUtf8Bytes(data, SyncJson.Default.Snapshot),
+                Protocol.MaxResponse, ct);
+            Status = $"Last sync at {DateTime.Now:T}";
+        }
+        catch (Exception ex)
+        {
+            Status = $"Sync failed ({ex.GetType().Name})";
         }
     }
 
