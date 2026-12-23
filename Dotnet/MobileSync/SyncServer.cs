@@ -8,6 +8,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -24,10 +25,39 @@ internal sealed class SyncServer : IDisposable
     internal readonly ConcurrentDictionary<string, bool> Changed = new();
     internal string Code { get; }
     internal volatile string Status = "Waiting for phone";
+    private readonly object loginLock = new();
+    private string? pending;
+    private DateTime expires;
+    internal string? PendingLogin
+    {
+        get { lock (loginLock) return DateTime.UtcNow < expires ? pending : null; }
+    }
+
+    private void OfferLogin(string code)
+    {
+        if (!Regex.IsMatch(code, @"\A[A-Z0-9]{6,12}\z")) throw new InvalidOperationException();
+        lock (loginLock)
+        {
+            if (PendingLogin != null && pending != code) throw new InvalidOperationException();
+            pending = code;
+            expires = DateTime.UtcNow.AddMinutes(2);
+        }
+    }
+
+    internal bool TakeLogin(string user, string code)
+    {
+        lock (loginLock)
+        {
+            if (user != account || string.IsNullOrEmpty(code) || PendingLogin != code || stop.IsCancellationRequested)
+                return false;
+            pending = null;
+            return true;
+        }
+    }
 
     internal SyncServer(IPAddress address, int port, string account, string connectionString)
     {
-        SyncDatabase.Prefix(account);
+        DatabaseMerge.Prefix(account);
         this.account = account;
         database = new(connectionString, account);
         listener = new TcpListener(address, port);
@@ -39,7 +69,7 @@ internal sealed class SyncServer : IDisposable
         try { listener.Start(4); }
         catch { certificate.Dispose(); throw; }
         var endpoint = (IPEndPoint)listener.LocalEndpoint;
-        Code = $"vrcx1|{address}|{endpoint.Port}|{certificate.GetCertHashString(HashAlgorithmName.SHA256)}|{token}|{account}";
+        Code = $"vrcx2|{address}|{endpoint.Port}|{certificate.GetCertHashString(HashAlgorithmName.SHA256)}|{token}|{account}";
         _ = Task.Run(Run);
     }
 
@@ -67,6 +97,25 @@ internal sealed class SyncServer : IDisposable
                             Encoding.UTF8.GetBytes(request.Token)) ||
                         request.Edits is not { Count: <= Protocol.MaxEdits }) continue;
                     timeout.CancelAfter(TimeSpan.FromSeconds(25));
+                    if (request.UserCode != null)
+                    {
+                        if (request.Merge || request.Edits.Count > 0) continue;
+                        OfferLogin(request.UserCode);
+                        await Protocol.Write(tls, JsonSerializer.SerializeToUtf8Bytes(
+                            new Handshake(account), SyncJson.Default.Handshake), 1024, ct);
+                        continue;
+                    }
+                    if (request.Merge)
+                    {
+                        Status = "Merging phone and PC history";
+                        using var db = database.Open();
+                        var merge = new DatabaseMerge(db, account);
+                        await Protocol.Write(tls, JsonSerializer.SerializeToUtf8Bytes(
+                            new Handshake(account, merge.Identity()), SyncJson.Default.Handshake), 1024, ct);
+                        await merge.Server(tls, timeout);
+                        if (merge.Changes > 0) Changed["@history"] = true;
+                        timeout.CancelAfter(TimeSpan.FromSeconds(25));
+                    }
                     var data = database.Exchange(request.Edits, ct);
                     foreach (var edit in request.Edits)
                         if (edit.Kind == "Friend") Changed[edit.Id] = true;

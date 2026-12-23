@@ -3,27 +3,23 @@ using System;
 using System.Collections.Generic;
 using System.Data.SQLite;
 using System.IO;
-using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace VRCX.Sync;
 
 internal sealed class SyncDatabase(string connectionString, string account)
 {
-    internal static string Prefix(string account)
+    internal SQLiteConnection Open()
     {
-        if (!Regex.IsMatch(account, @"\A[A-Za-z0-9_-]{1,80}\z"))
-            throw new ArgumentException("Invalid account.");
-        var prefix = account.Replace("-", "").Replace("_", "");
-        if (prefix.Length == 0) throw new ArgumentException("Invalid account.");
-        return char.IsDigit(prefix[0]) ? "_" + prefix : prefix;
+        var db = new SQLiteConnection(connectionString, true);
+        try { db.Open(); return db; }
+        catch { db.Dispose(); throw; }
     }
 
     internal Snapshot Exchange(List<Edit> edits, CancellationToken ct)
     {
-        var prefix = Prefix(account);
-        using var db = new SQLiteConnection(connectionString, true);
-        db.Open();
+        var prefix = DatabaseMerge.Prefix(account);
+        using var db = Open();
         using var transaction = db.BeginTransaction(System.Data.IsolationLevel.ReadCommitted);
         using var cmd = db.CreateCommand();
         cmd.Transaction = transaction;

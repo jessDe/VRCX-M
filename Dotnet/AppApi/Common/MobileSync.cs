@@ -27,8 +27,14 @@ public partial class AppApi
             {
                 addresses = LanAddresses().Select(a => a.ToString()),
                 code = server?.Code,
+                login = server?.PendingLogin,
                 status = server?.Status
             });
+    }
+
+    public bool TakeMobileLogin(string account, string userCode)
+    {
+        lock (SyncLock) return server?.TakeLogin(account, userCode) == true;
     }
 
     public string MobileSyncChanges()

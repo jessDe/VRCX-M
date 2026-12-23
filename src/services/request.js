@@ -119,7 +119,7 @@ export function request(endpoint, options) {
                 throw `API request blocked while logged out: ${endpoint}`;
             }
             const parsed = parseResponse(response);
-            if (!isApiLogSuppressed()) {
+            if (!isApiLogSuppressed() && endpoint !== 'auth/device/approve') {
                 const tag = `[API ${init.method}]`;
                 if (!parsed.data) {
                     logWebRequest(tag, endpoint, `(${parsed.status}) no data`);

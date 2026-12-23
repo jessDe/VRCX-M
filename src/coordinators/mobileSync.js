@@ -1,4 +1,5 @@
 import { getUserMemo } from './memoCoordinator';
+import { refreshMergedData } from './refreshMergedData';
 
 let timer;
 
@@ -14,7 +15,10 @@ export function refreshMobileMemos(enabled) {
     } else if (!timer) {
         timer = setInterval(async () => {
             const ids = JSON.parse(await AppApi.MobileSyncChanges());
-            for (const id of ids) await getUserMemo(id);
+            for (const id of ids) {
+                if (id === '@history') await refreshMergedData();
+                else await getUserMemo(id);
+            }
         }, 5000);
     }
 }

@@ -15,7 +15,9 @@ namespace VRCX.Sync;
 internal record Entry(string Kind, string Id, string Name, string Detail, string Groups, string Memo);
 internal record Activity(string Date, string Event, string Name);
 internal record Edit(string Kind, string Id, string Original, string Text);
-internal record Request(string Token, string Account, List<Edit> Edits);
+internal record Request(string Token, string Account, List<Edit> Edits, string? UserCode = null, bool Merge = false);
+internal record Handshake(string Account, string? Peer = null);
+internal record MergePage(string Table, long Cursor, long After, bool More, List<string?[]> Rows);
 internal record Snapshot(string Account, List<Entry> Entries, List<Activity> Recent);
 internal record Library(Snapshot Data, List<Edit> Pending, DateTimeOffset Updated)
 {
@@ -45,6 +47,8 @@ internal record Library(Snapshot Data, List<Edit> Pending, DateTimeOffset Update
 }
 
 [JsonSerializable(typeof(Request))]
+[JsonSerializable(typeof(Handshake))]
+[JsonSerializable(typeof(MergePage))]
 [JsonSerializable(typeof(Snapshot))]
 [JsonSerializable(typeof(Library))]
 internal partial class SyncJson : JsonSerializerContext { }

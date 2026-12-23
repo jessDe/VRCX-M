@@ -73,6 +73,72 @@ try
     lib.Pending.Add(new("Invalid", "usr_2", "", "invalid"));
     await Reject(client, "invalid batch");
     Check((await client.SyncAsync(Library.Empty)).Data.Entries.Single().Memo == "resolved", "transaction rollback");
+    await client.RequestLogin("ABC123XY", default);
+    Check(server.PendingLogin == "ABC123XY" && !server.TakeLogin("usr_2", "ABC123XY") &&
+        !server.TakeLogin("usr_1", "WRONG123") && server.TakeLogin("usr_1", "ABC123XY") &&
+        !server.TakeLogin("usr_1", "ABC123XY"), "approve only the matching signed-in account and code once");
+    using var phone = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=:memory:");
+    phone.Open();
+    void PhoneSql(string sql)
+    {
+        using var cmd = phone.CreateCommand();
+        cmd.CommandText = sql;
+        cmd.ExecuteNonQuery();
+    }
+    long Count(System.Data.Common.DbConnection connection, string table)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT count(*) FROM " + table;
+        return Convert.ToInt64(cmd.ExecuteScalar());
+    }
+    foreach (Match m in Regex.Matches(schema, @"`(CREATE TABLE IF NOT EXISTS [^`]+)`"))
+        PhoneSql(m.Groups[1].Value.Replace("${dbVars.userPrefix}", "usr1"));
+    PhoneSql("""
+        INSERT INTO gamelog_location (created_at,location,world_name,time) VALUES ('2026','private instance','Beach',120000);
+        INSERT INTO gamelog_join_leave (created_at,type,display_name) VALUES ('2026','OnPlayerJoined','Alex');
+        INSERT INTO favorite_world VALUES (1,'2026','wrld_9','Test');
+        INSERT INTO usr1_friend_log_history (created_at,user_id,type) VALUES ('2026','usr_9','Friend');
+        INSERT INTO avatar_tags VALUES ('avtr_1','red',NULL);
+        """);
+    Sql("""
+        INSERT INTO favorite_friend VALUES (1,'2026','usr_2','Test');
+        INSERT INTO usr1_notifications (id,message) VALUES ('not_1','hello');
+        CREATE TABLE usr2_feed_status (id INTEGER PRIMARY KEY, created_at TEXT);
+        INSERT INTO usr2_feed_status VALUES (1,'other');
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1234)
+        INSERT INTO usr1_feed_status (created_at,user_id,status) SELECT i,'usr_2','Online' FROM n;
+        """);
+    var merged = await client.SyncAsync(Library.Empty, default, phone);
+    Check(merged.Data.Entries.Any(e => e.Id == "wrld_9") && Count(db, "gamelog_join_leave") == 1 &&
+        Count(db, "avatar_tags") == 1 && Count(db, "usr1_friend_log_history") == 1 &&
+        Count(db, "gamelog_location WHERE time=120000") == 1, "mobile history, tags, favorites and completed duration reach PC");
+    Check(Count(phone, "usr1_feed_status") == 1234 && Count(phone, "usr1_notifications") == 1 &&
+        Count(phone, "favorite_friend") == 1 && Count(phone, "sqlite_master WHERE name='usr2_feed_status'") == 0,
+        "multi-page PC history to phone, isolated per account");
+    PhoneSql("INSERT INTO usr1_feed_status (created_at,user_id,status) VALUES ('new','usr_3','Offline')");
+    await client.SyncAsync(merged, default, phone);
+    await client.SyncAsync(merged, default, phone);
+    Check(Count(db, "usr1_feed_status") == 1235 && Count(phone, "usr1_feed_status") == 1235 &&
+        Count(db, "favorite_world") == 1 && Count(phone, "favorite_friend") == 1, "incremental merge and replay without duplicate rows");
+    // Drop a batch midway through an insert, then retry with the same stable
+    // PC database identity. No partial page or skipped rows should remain.
+    Sql("""
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<700)
+        INSERT INTO usr1_feed_status (created_at,user_id,status) SELECT i,'usr_retry','Offline' FROM n;
+        """);
+    PhoneSql("""
+        CREATE TRIGGER interrupt_merge BEFORE INSERT ON usr1_feed_status
+        WHEN NEW.user_id='usr_retry' AND NEW.created_at='560'
+        BEGIN SELECT RAISE(ABORT,'test interruption'); END;
+        """);
+    try { await client.SyncAsync(merged, default, phone); throw new Exception("Expected interrupted merge"); }
+    catch (Microsoft.Data.Sqlite.SqliteException)
+    {
+        Check(Count(phone, "usr1_feed_status WHERE user_id='usr_retry'") == 480, "only complete pages commit on interruption");
+    }
+    PhoneSql("DROP TRIGGER interrupt_merge");
+    await client.SyncAsync(merged, default, phone);
+    Check(Count(phone, "usr1_feed_status WHERE user_id='usr_retry'") == 700, "interrupted merge resumes without duplication");
     server.Dispose();
     await Reject(client, "revocation");
 }

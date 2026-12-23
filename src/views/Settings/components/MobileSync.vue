@@ -1,8 +1,9 @@
 <template>
     <SettingsGroup title="Mobile sync">
         <template #description>
-            On trusted Wi-Fi, share this account’s friends, notes and activity, plus this database’s local favorites,
-            visits and memos. A paired phone can edit local memos. Signing out or quitting ends sharing.
+            Merge history, notifications, favorites, tags and memos over trusted Wi-Fi. Local favorites, game logs
+            (including private instances) and memos may include other accounts in this database.
+            Signing out or quitting ends sharing.
         </template>
         <div class="flex flex-col gap-3 py-2">
             <div class="flex flex-wrap items-center gap-3">
@@ -24,12 +25,22 @@
             </div>
             <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
             <p v-else-if="!addresses.length && !busy" class="text-sm">Connect to a private IPv4 network to start.</p>
+            <div v-if="login && code" class="rounded-md border p-4" role="status">
+                <strong>Sign your phone in as {{ user.currentUser.displayName }}?</strong>
+                <p class="my-2 font-mono text-2xl tracking-widest">{{ login }}</p>
+                <p class="mb-3 text-sm">Only approve if you just scanned this PC and the same code is on your phone.
+                    This gives the phone access to your VRChat account.</p>
+                <div class="flex gap-2">
+                    <Button size="sm" variant="outline" :disabled="busy" @click="resolveLogin(false)">Dismiss</Button>
+                    <Button size="sm" :disabled="busy" @click="resolveLogin(true)">Approve matching code</Button>
+                </div>
+            </div>
             <div v-if="show && code" class="flex flex-wrap items-center gap-4">
-                <img :src="qr" width="216" height="216" alt="Private VRCX pairing code" />
+                <img :src="qr" width="280" height="280" alt="Private VRCX pairing code" />
                 <div class="flex min-w-48 flex-1 flex-col gap-2 text-sm">
                     <p>
-                        Scan with your phone’s camera or text scanner. Copy the full text into VRCX Mobile. Keep this
-                        code private. Anyone with it on this network can sync until you stop.
+                        In VRCX Mobile choose Scan PC QR code. Stay on this screen to approve sign-in.
+                        Keep this QR private. Anyone with it on this network can read and add records until you stop.
                     </p>
                     <input
                         readonly
@@ -46,6 +57,7 @@
 <script setup>
     import { onMounted, onUnmounted, ref } from 'vue';
     import QRCode from 'qrcode';
+    import { request } from '@/services/request';
     import { Button } from '@/components/ui/button';
     import { useUserStore } from '@/stores';
     import { refreshMobileMemos } from '@/coordinators/mobileSync';
@@ -55,6 +67,7 @@
     const addresses = ref([]);
     const address = ref('');
     const code = ref('');
+    const login = ref('');
     const qr = ref('');
     const error = ref('');
     const status = ref('');
@@ -68,10 +81,35 @@
         address.value =
             info.code?.split('|')[1] || (info.addresses.includes(address.value) ? address.value : info.addresses[0]);
         status.value = info.status;
+        const changed = code.value !== (info.code || '');
         code.value = info.code || '';
+        login.value = info.login || '';
         refreshMobileMemos(!!code.value);
         if (!code.value) qr.value = '';
-        else if (!qr.value) qr.value = await QRCode.toDataURL(code.value, { width: 432 });
+        else if (changed || !qr.value) qr.value = await QRCode.toDataURL(code.value, { width: 560 });
+    }
+
+    async function resolveLogin(approve) {
+        const userCode = login.value;
+        const account = user.currentUser.id;
+        busy.value = true;
+        error.value = '';
+        try {
+            if (!(await AppApi.TakeMobileLogin(account, userCode)) || user.currentUser.id !== account) {
+                error.value = 'Request expired. Scan the code again.';
+                return;
+            }
+            if (approve) {
+                await request('auth/device/approve', { method: 'POST', params: { userCode } });
+                show.value = false;
+            }
+        } catch {
+            error.value = 'VRChat could not approve this device. Cancel on the phone and scan again.';
+        } finally {
+            login.value = '';
+            busy.value = false;
+            await refresh();
+        }
     }
 
     async function toggle(enable) {
@@ -93,7 +131,7 @@
         refresh();
         timer = setInterval(() => {
             if (!busy.value) refresh();
-        }, 5000);
+        }, 2000);
     });
     onUnmounted(() => clearInterval(timer));
 </script>
