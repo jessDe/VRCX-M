@@ -60,6 +60,7 @@
 
   <ItemGroup>
     <Compile Remove="DBMerger\**" />
+    <Compile Include="..\Sync\Protocol.cs" />
     <EmbeddedResource Remove="DBMerger\**" />
     <None Remove="DBMerger\**" />
   </ItemGroup>

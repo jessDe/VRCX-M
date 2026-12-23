@@ -13,6 +13,8 @@ VRCX is an assistant/companion application for VRChat that provides information 
 
 # Getting Started
 
+This **PC** branch includes [local network sync with VRCX Mobile](README/MobileSync.md) under Settings → Integrations.
+
 <div align="center">
 
 Download and install the latest installer (`VRCX_Setup.exe`) from [here](https://github.com/vrcx-team/VRCX/releases/latest).

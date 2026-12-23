@@ -44,6 +44,8 @@ export async function initInteropApi(isVrOverlay = false) {
             window.AppApiVrElectron = InteropApi.AppApiVrElectron;
         }
 
+        // A renderer reload ends the previous account's sharing session.
+        await AppApi.StopMobileSync();
         await configRepository.init();
         await migrateLocalStorage();
         new vrcxJsonStorage(VRCXStorage);

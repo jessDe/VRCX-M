@@ -1,5 +1,6 @@
 <template>
     <div class="flex flex-col gap-10 py-2">
+        <MobileSync />
         <!-- Discord Rich Presence -->
         <SettingsGroup :title="t('view.settings.discord_presence.discord_presence.header')">
             <template #description>
@@ -209,6 +210,7 @@
     import TranslationApiDialog from '../../dialogs/TranslationApiDialog.vue';
     import YouTubeApiDialog from '../../dialogs/YouTubeApiDialog.vue';
     import SettingsGroup from '../SettingsGroup.vue';
+    import MobileSync from '../MobileSync.vue';
     import SettingsItem from '../SettingsItem.vue';
 
     const { t } = useI18n();

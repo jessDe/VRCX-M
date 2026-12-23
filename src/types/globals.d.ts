@@ -188,6 +188,10 @@ declare global {
         GetVersion(): Promise<string>;
         VrcClosedGracefully(): Promise<boolean>;
         GetVRChatLaunchArguments(): Promise<string>;
+        MobileSyncInfo(): Promise<string>;
+        MobileSyncChanges(): Promise<string>;
+        StartMobileSync(address: string, account: string): Promise<void>;
+        StopMobileSync(): Promise<void>;
         GetColourBulk(userIds: string[]): Promise<Record<string, number>>;
         SetAppLauncherSettings(enabled: boolean, killOnExit: boolean, runProcessOnce: boolean): Promise<void>;
         GetScreenshotBase64(path: string): Promise<string | null>;

@@ -13,6 +13,7 @@ import {
     replaceBioSymbols
 } from '../shared/utils';
 import { getAllUserMemos } from '../coordinators/memoCoordinator';
+import { refreshMobileMemos } from '../coordinators/mobileSync';
 import { queryRequest, userRequest, cosmeticsRequest, marketplaceRequest } from '../api';
 import { AppDebug } from '../services/appConfig';
 import { database } from '../services/database';
@@ -462,6 +463,8 @@ export const useUserStore = defineStore('User', () => {
         () => watchState.isLoggedIn,
         (isLoggedIn) => {
             if (!isLoggedIn) {
+                refreshMobileMemos(false);
+                window.AppApi?.StopMobileSync?.();
                 currentTravelers.clear();
                 showUserDialogHistory.clear();
                 state.instancePlayerCount.clear();
