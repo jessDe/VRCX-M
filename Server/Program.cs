@@ -63,7 +63,8 @@ try
         {
             if (listener.IsCompleted) throw new InvalidDataException("Sync listener stopped.");
             if (background.IsFaulted) throw new InvalidDataException("Activity tracker stopped.");
-            state.Save("health", $"Sync: {server.Status}. VRChat tracking: {tracker.Status}.");
+            var profiles = tracking ? $" Profile tracking: {tracker.Profiles.Status}." : "";
+            state.Save("health", $"Sync: {server.Status}. VRChat tracking: {tracker.Status}." + profiles);
             await Task.Delay(TimeSpan.FromSeconds(5), ct);
         }
     }

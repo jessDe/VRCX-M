@@ -89,7 +89,18 @@ docker compose exec server dotnet VRCX.Server.dll status
 
 Scan the login QR with your phone camera or paste the entire URL, including its query string, into that signed-in browser. Check the code and approve your own server. Leave the terminal open until it confirms authorization. If you land on the Hello page, finish signing in and reopen the full link in the same browser. Run the login command again for a fresh code if it expired. This temporary QR is separate from the server pairing QR.
 
-The tracker checks for a session every few seconds and reconnects after network outages. It records online/offline transitions, shared friend locations, status changes, friend additions and removals from the VRChat WebSocket. Events missed while offline cannot be reconstructed. In-game proximity, players in your room and local game logs require a game client. Use the mobile log importer or PC log reader and sync afterwards.
+With tracking connected, Docker records the six client Feed categories even when both clients are closed. These are Online, Offline, GPS (shared locations), Status, Avatar and Bio. It also tracks friend additions and removals. Check for `VRChat tracking: connected` and `Profile tracking: running` in the status output.
+
+The server reads live friend updates, checks the online and offline friend lists at startup and every six hours, and refreshes stale public profiles about once a day. The first observation of each profile field sets a baseline. Later changes include previous and current images, bio text and bio links. A separate worker resolves avatar metadata through VRChat, skips custom icons and backs off on rate limits. Pending avatar lookups and profile baselines survive a restart in the existing data volume. Only Feed records sync to the clients.
+
+Updates depend on what VRChat makes visible. A profile edit may first appear on a later refresh. Multiple changes between observations or during outages cannot always be reconstructed. Both clients can still contribute local records. In-game proximity, players in your room and game logs require a game client.
+
+To upgrade an existing installation, run the following in the same Compose project directory. Keep the existing volume and `.env`. No client update or new pairing is needed.
+
+```sh
+docker compose up -d --build --no-deps server
+docker compose exec server dotnet VRCX.Server.dll status
+```
 
 To stop tracking and request session revocation, use `docker compose exec server dotnet VRCX.Server.dll logout`. For an expired session use logout then login again. Changing the tracking flag alone pauses tracking and retains its saved session. With tracking disabled the server does not need VRChat credentials.
 

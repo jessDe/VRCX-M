@@ -76,6 +76,22 @@ internal sealed class State(string root, string account, IPAddress host, string?
             cmd.CommandText = m.Groups[1].Value.Replace("${dbVars.userPrefix}", prefix);
             cmd.ExecuteNonQuery();
         }
+        // Tracker-only state is local to this account volume. It is never exported as Feed data.
+        cmd.CommandText = $"""
+            CREATE TABLE IF NOT EXISTS tracker_profiles (
+                user_id TEXT PRIMARY KEY, snapshot TEXT NOT NULL, observed INTEGER NOT NULL,
+                session TEXT NOT NULL, refresh INTEGER NOT NULL, image TEXT, thumbnail TEXT
+            );
+            CREATE TABLE IF NOT EXISTS tracker_avatars (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, display_name TEXT NOT NULL,
+                created_at TEXT NOT NULL, image TEXT NOT NULL, thumbnail TEXT NOT NULL,
+                initial INTEGER NOT NULL, explicit_avatar INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS tracker_avatars_user ON tracker_avatars(user_id,seq);
+            CREATE INDEX IF NOT EXISTS {prefix}_tracker_status_idx ON {prefix}_feed_status(user_id,created_at,id);
+            CREATE INDEX IF NOT EXISTS {prefix}_tracker_gps_idx ON {prefix}_feed_gps(user_id,created_at,id);
+            """;
+        cmd.ExecuteNonQuery();
         tx.Commit();
         new DatabaseMerge(db, account).Identity();
     }

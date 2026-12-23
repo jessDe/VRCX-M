@@ -48,11 +48,11 @@ internal sealed record DeviceCode(string Secret, string Code, DateTimeOffset Exp
 internal sealed class Api : IDisposable
 {
     private static readonly Uri Root = new("https://api.vrchat.cloud/api/1/");
-    internal const string Agent = "VRCX-Server/1.0.1 (https://github.com/jessDe/VRCX-M)";
+    internal const string Agent = "VRCX-Server/1.1.0 (https://github.com/jessDe/VRCX-M)";
     private readonly HttpClient http;
     private readonly CookieContainer cookies;
     private string? approvedAccount;
-    private DateTimeOffset retryAfter;
+    private long retryAfter;
     internal JsonObject Me { get; private set; } = new();
     internal string UserId => Me.Text("id");
     internal string Session => cookies.GetCookies(new Uri(Root, "auth/user"))["auth"]?.Value ?? "";
@@ -92,7 +92,7 @@ internal sealed class Api : IDisposable
     {
         var uri = new Uri(Root, path);
         if (!Root.IsBaseOf(uri) || uri.UserInfo.Length != 0) throw new InvalidOperationException();
-        if (DateTimeOffset.UtcNow < retryAfter) throw new ApiError(429, "VRChat is limiting requests. Try again shortly.");
+        if (DateTime.UtcNow.Ticks < Interlocked.Read(ref retryAfter)) throw new ApiError(429, "VRChat is limiting requests. Try again shortly.");
         using var request = new HttpRequestMessage(new HttpMethod(method), uri);
         if (method != "GET")
             request.Content = new StringContent(body?.ToJsonString() ?? "{}", Encoding.UTF8, "application/json");
@@ -106,8 +106,8 @@ internal sealed class Api : IDisposable
                 if (raw.Contains("authorization_pending")) return new JsonObject { ["status"] = "pending" };
                 if (raw.Contains("slow_down")) return new JsonObject { ["status"] = "slow_down" };
             }
-            if (status == 429) retryAfter = response.Headers.RetryAfter?.Date ??
-                DateTimeOffset.UtcNow.Add(response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(1));
+            if (status == 429) Interlocked.Exchange(ref retryAfter, (response.Headers.RetryAfter?.Date ??
+                DateTimeOffset.UtcNow.Add(response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(1))).UtcTicks);
             throw new ApiError(status, status switch
             {
                 401 => "Your VRChat session has expired. Sign in again.",

@@ -8,6 +8,7 @@ namespace VRCX.Server;
 internal sealed class Tracker(State state)
 {
     internal volatile string Status = "disabled";
+    internal readonly ProfileFeed Profiles = new(state);
     private const string Session = "tracking.session";
 
     internal static async Task Login(State state, CancellationToken ct)
@@ -82,10 +83,18 @@ internal sealed class Tracker(State state)
                     try { Record(raw, DateTime.UtcNow); }
                     catch (SqliteException) { Status = "event write failed"; }
                 });
-                while (!stream.IsCompleted && state.Read(Session) == cookie)
-                    await Task.WhenAny(stream, Task.Delay(3000, ct));
-                connection.Cancel();
-                try { await stream; } catch (OperationCanceledException) when (connection.IsCancellationRequested) { }
+                var profiles = Profiles.Run(api, connection.Token);
+                try
+                {
+                    while (!stream.IsCompleted && !profiles.IsCompleted && state.Read(Session) == cookie)
+                        await Task.WhenAny(stream, profiles, Task.Delay(3000, ct));
+                }
+                finally
+                {
+                    connection.Cancel();
+                    try { await Task.WhenAll(stream, profiles); }
+                    catch (OperationCanceledException) when (connection.IsCancellationRequested) { }
+                }
                 if (!ct.IsCancellationRequested && state.Read(Session) == cookie)
                     Status = "session rejected, run logout then login";
             }
@@ -101,7 +110,7 @@ internal sealed class Tracker(State state)
     {
         var envelope = JsonNode.Parse(raw);
         var type = envelope.Text("type");
-        if (type is not ("friend-online" or "friend-offline" or "friend-location" or
+        if (type is not ("friend-online" or "friend-active" or "friend-offline" or "friend-location" or
             "friend-update" or "friend-add" or "friend-delete")) return;
         var content = envelope!["content"];
         if (content is JsonValue) content = JsonNode.Parse(content.ToString());
@@ -109,7 +118,7 @@ internal sealed class Tracker(State state)
         var user = obj["user"];
         var id = obj.Text("userId");
         if (id.Length == 0) id = user.Text("id");
-        if (!id.StartsWith("usr_", StringComparison.Ordinal) || id.Length > 80) return;
+        if (!ProfileFeed.ValidId(id) || id == state.Account || (user.Text("id") is { Length: > 0 } uid && uid != id)) return;
         var p = DatabaseMerge.Prefix(state.Account);
         using var db = new SqliteConnection(state.Connection);
         db.Open();
@@ -125,44 +134,69 @@ internal sealed class Tracker(State state)
             display = cmd.ExecuteScalar()?.ToString() ?? id;
         }
         cmd.Parameters.AddWithValue("@name", display);
-        cmd.Parameters.AddWithValue("@location", obj.Text("location"));
+        var location = obj.Text("location") is { Length: > 0 } place ? place : user.Text("location");
+        cmd.Parameters.AddWithValue("@location", location);
         cmd.Parameters.AddWithValue("@world", obj["world"].Text("name"));
         if (display != id && type != "friend-delete")
         {
             cmd.CommandText = $"INSERT INTO {p}_friend_log_current(user_id,display_name) VALUES(@id,@name) ON CONFLICT(user_id) DO UPDATE SET display_name=excluded.display_name";
             cmd.ExecuteNonQuery();
         }
+        if (type == "friend-delete") Profiles.Remove(cmd, utc);
+        else if (user is JsonObject profile)
+        {
+            Profiles.Observe(cmd, profile, utc);
+            // A single event can carry several changes. Preserve fields omitted
+            // from partial updates, including a description-only edit.
+            if (type is not ("friend-offline" or "friend-add") && profile.Text("status") != "offline" &&
+                (profile.Text("status").Length > 0 || profile["statusDescription"] is JsonValue))
+            {
+                cmd.Parameters.AddWithValue("@status", profile.Text("status"));
+                cmd.Parameters.AddWithValue("@desc", profile["statusDescription"] is JsonValue
+                    ? profile.Text("statusDescription") : DBNull.Value);
+                cmd.CommandText = $"""
+                    WITH prior AS (
+                        SELECT status,status_description FROM {p}_feed_status
+                        WHERE user_id=@id ORDER BY created_at DESC,id DESC LIMIT 1
+                    ), change AS (
+                        SELECT coalesce(nullif(@status,''),status) current_status,
+                               coalesce(@desc,status_description,'') description,
+                               coalesce(status,'') old_status,coalesce(status_description,'') old_description
+                        FROM (SELECT 1) LEFT JOIN prior
+                    )
+                    INSERT INTO {p}_feed_status(created_at,user_id,display_name,status,status_description,previous_status,previous_status_description)
+                    SELECT @at,@id,@name,current_status,description,old_status,old_description FROM change
+                    WHERE current_status IS NOT NULL AND (current_status<>old_status OR description<>old_description)
+                    """;
+                cmd.ExecuteNonQuery();
+            }
+        }
         switch (type)
         {
             case "friend-online":
+            case "friend-active":
             case "friend-offline":
                 cmd.Parameters.AddWithValue("@type", type == "friend-online" ? "Online" : "Offline");
                 cmd.CommandText = $"""
                     INSERT INTO {p}_feed_online_offline(created_at,user_id,display_name,type,location,world_name,time,group_name)
                     SELECT @at,@id,@name,@type,@location,@world,0,''
                     WHERE (SELECT type FROM {p}_feed_online_offline WHERE user_id=@id ORDER BY created_at DESC LIMIT 1) IS NOT @type
+                    AND (@active=0 OR EXISTS (SELECT 1 FROM {p}_feed_online_offline WHERE user_id=@id AND type='Online'))
                     """;
+                cmd.Parameters.AddWithValue("@active", type == "friend-active" ? 1 : 0);
                 break;
             case "friend-location":
-                if (obj.Text("location") is "" or "traveling") return;
+                if (location is "" or "traveling" or "offline") { tx.Commit(); return; }
                 cmd.CommandText = $"""
                     INSERT INTO {p}_feed_gps(created_at,user_id,display_name,location,world_name,previous_location,time,group_name)
                     SELECT @at,@id,@name,@location,@world,coalesce(previous,''),0,''
-                    FROM (SELECT (SELECT location FROM {p}_feed_gps WHERE user_id=@id ORDER BY created_at DESC LIMIT 1) previous)
+                    FROM (SELECT (SELECT location FROM {p}_feed_gps WHERE user_id=@id ORDER BY created_at DESC,id DESC LIMIT 1) previous)
                     WHERE previous IS NOT @location
                     """;
                 break;
             case "friend-update":
-                if (user.Text("status").Length == 0) return;
-                cmd.Parameters.AddWithValue("@status", user.Text("status"));
-                cmd.Parameters.AddWithValue("@desc", user.Text("statusDescription"));
-                cmd.CommandText = $"""
-                    INSERT INTO {p}_feed_status(created_at,user_id,display_name,status,status_description,previous_status,previous_status_description)
-                    SELECT @at,@id,@name,@status,@desc,coalesce(status,''),coalesce(status_description,'')
-                    FROM (SELECT 1) LEFT JOIN (SELECT status,status_description FROM {p}_feed_status WHERE user_id=@id ORDER BY created_at DESC LIMIT 1)
-                    WHERE status IS NOT @status OR status_description IS NOT @desc
-                    """;
-                break;
+                tx.Commit();
+                return;
             default:
                 cmd.Parameters.AddWithValue("@type", type == "friend-add" ? "Friend" : "Unfriend");
                 if (type == "friend-delete")
