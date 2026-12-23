@@ -7,16 +7,15 @@ import { queryClient } from './queries';
 
 import App from './App.vue';
 
-await initPlugins();
-await initPiniaPlugins();
+async function startApp() {
+    await initPlugins();
+    await initPiniaPlugins();
+    const app = createApp(App);
+    app.use(pinia).use(i18n).use(VueQueryPlugin, { queryClient });
+    initComponents(app);
+    initRouter(app);
+    await initSentry(app);
+    app.mount('#root');
+}
 
-// #region | Hey look it's most of VRCX!
-
-const app = createApp(App);
-
-app.use(pinia).use(i18n).use(VueQueryPlugin, { queryClient });
-initComponents(app);
-initRouter(app);
-await initSentry(app);
-
-app.mount('#root');
+export const appReady = startApp();

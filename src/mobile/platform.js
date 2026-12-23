@@ -1,13 +1,35 @@
 import { defineAsyncComponent } from 'vue';
 
+// WKWebView can deny localStorage on app: pages. Use the same account-scoped
+// SQLite connection that configRepository initializes before the stores run.
+export function appStorage(call) {
+    const params = (key) => ({ '@key': 'pc:' + key });
+    return {
+        Get: async (key) => (await call('Execute', 'SELECT value FROM configs WHERE key = @key', params(key)))[0]?.[0] ?? '',
+        Set: (key, value) =>
+            call('ExecuteNonQuery', 'INSERT OR REPLACE INTO configs (key, value) VALUES (@key, @value)', {
+                ...params(key),
+                '@value': String(value)
+            }),
+        Remove: (key) => call('ExecuteNonQuery', 'DELETE FROM configs WHERE key = @key', params(key)),
+        GetAll: async () => JSON.stringify(Object.fromEntries(
+            await call('Execute', "SELECT substr(key, 4), value FROM configs WHERE key GLOB 'pc:*'", null)
+        )),
+        Save: () => {}
+    };
+}
+
 export function install(call) {
+    const usesAppScheme = location.protocol === 'app:';
     window.vrcxMobile = {
         call,
+        usesAppScheme,
+        translations: import.meta.glob('../localization/*.json', { query: '?raw', eager: true, import: 'default' }),
         initMemos: async () => (await import('./memos.js')).initMemos(call),
         layout: defineAsyncComponent(() => import('./MobileLayout.vue')),
         login: () => import('./Loading.vue')
     };
-    const storage = {
+    const storage = usesAppScheme ? appStorage(call) : {
         Get: (key) => localStorage.getItem('pc:' + key) ?? '',
         Set: (key, value) => localStorage.setItem('pc:' + key, value),
         Remove: (key) => localStorage.removeItem('pc:' + key),

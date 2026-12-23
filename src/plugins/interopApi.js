@@ -45,7 +45,7 @@ export async function initInteropApi(isVrOverlay = false) {
         }
 
         await configRepository.init();
-        await migrateLocalStorage();
+        if (!window.vrcxMobile?.usesAppScheme) await migrateLocalStorage();
         new vrcxJsonStorage(VRCXStorage);
 
         AppApi.SetUserAgent();

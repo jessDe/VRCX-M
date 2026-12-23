@@ -48,7 +48,7 @@ internal sealed record DeviceCode(string Secret, string Code, DateTimeOffset Exp
 internal sealed class Api : IDisposable
 {
     private static readonly Uri Root = new("https://api.vrchat.cloud/api/1/");
-    internal const string Agent = "VRCX-Mobile/1.3.1 (https://github.com/jessDe/VRCX-M)";
+    internal const string Agent = "VRCX-Mobile/1.3.2 (https://github.com/jessDe/VRCX-M)";
     private readonly HttpClient http;
     private readonly CookieContainer cookies;
     private string? approvedAccount;

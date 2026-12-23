@@ -31,6 +31,14 @@ apps=("$work"/unpacked/Payload/*.app)
 [[ ${#apps[@]} == 1 && -d "${apps[0]}" ]] || { echo "Expected one app in Payload." >&2; exit 1; }
 app="${apps[0]}"
 test -s "$app/wwwroot/mobile.html" || { echo "Missing shared UI in iPhone bundle." >&2; exit 1; }
+# The app: scheme in WKWebView has an opaque origin. Do not ship a module
+# entry or require a cross-origin load from the local MAUI scheme handler.
+grep -Fq "script-src 'self' app://0.0.0.1;" "$app/wwwroot/mobile.html"
+grep -Fq '<script defer src="/assets/' "$app/wwwroot/mobile.html"
+if grep -Eq 'type="module"|modulepreload|crossorigin' "$app/wwwroot/mobile.html"; then
+    echo "Unexpected cross-origin mobile bundle request." >&2
+    exit 1
+fi
 test -s "$app/vrcx.png" || { echo "Missing sign-in logo in iPhone bundle." >&2; exit 1; }
 plist="$app/Info.plist"
 [[ "$(plutil -extract CFBundleIdentifier raw "$plist")" == app.vrcx.mobile ]]

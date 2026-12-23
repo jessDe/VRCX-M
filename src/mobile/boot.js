@@ -51,7 +51,8 @@ window.startVrcx = async (key) => {
     try {
         const { install } = await import('./platform.js');
         install(call);
-        await import('../app.js');
+        const { appReady } = await import('../app.js');
+        await appReady;
     } catch (error) {
         console.error('VRCX startup', error);
         await call('failed');

@@ -49,7 +49,7 @@ The importer reads VRChat room visits, player arrivals and departures using the 
 
 ### Native mode
 
-Choose **More → Native mode** to open the original phone screens, including calendar and group browsing. Use **Me → Use PC interface** to return. Native mode also opens if the shared interface fails to start.
+Choose **More → Native mode** to open the original phone screens, including calendar and group browsing. Use **Me → Use PC interface** to return. If startup takes more than ten seconds, you can wait, retry the PC interface or choose native mode. The app keeps loading until you choose an action.
 
 | Screen | Features |
 | --- | --- |

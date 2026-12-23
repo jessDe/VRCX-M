@@ -1,11 +1,13 @@
 import { expect, test, vi } from 'vitest';
 
-vi.mock('@/app.js', () => ({}));
+vi.mock('@/app.js', () => ({ appReady: Promise.resolve() }));
 vi.mock('@/services/database', () => ({ database: {} }));
 vi.mock('@/coordinators/memoCoordinator', () => ({ getAllUserMemos: vi.fn() }));
 
 import { database } from '@/services/database';
 import { initMemos } from '../memos';
+import { appStorage } from '../platform';
+import { getLocalizedStrings } from '@/localization';
 
 test('desktop requests preserve optional SQL fields and match out-of-order replies', async () => {
     const send = vi.fn();
@@ -30,6 +32,22 @@ test('desktop requests preserve optional SQL fields and match out-of-order repli
     expect(await insert).toBe(1);
     expect(await invoke('WebApi', 'GetCookies', [])).toBe('');
     expect(send).toHaveBeenCalledTimes(3);
+    const en = await getLocalizedStrings('en');
+    expect(en.language).toBeTruthy();
+    expect(await getLocalizedStrings('unavailable')).toEqual(en);
+});
+
+test('iOS preferences use the local database without browser storage', async () => {
+    const call = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce(1)
+        .mockResolvedValueOnce([['dark']]).mockResolvedValueOnce([['theme', 'dark']]).mockResolvedValueOnce(1);
+    const storage = appStorage(call);
+    expect(await storage.Get('theme')).toBe('');
+    await storage.Set('theme', 'dark');
+    expect(call.mock.calls[1][2]).toEqual({ '@key': 'pc:theme', '@value': 'dark' });
+    expect(await storage.Get('theme')).toBe('dark');
+    expect(JSON.parse(await storage.GetAll())).toEqual({ theme: 'dark' });
+    await storage.Remove('theme');
+    expect(call.mock.calls[4][2]).toEqual({ '@key': 'pc:theme' });
 });
 
 test('paired memo editors preserve the original value and skip the local SQLite copy', async () => {

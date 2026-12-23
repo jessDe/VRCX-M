@@ -6,9 +6,12 @@
         <meta name="referrer" content="no-referrer" />
         <meta
             http-equiv="Content-Security-Policy"
-            content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: blob: data:; font-src 'self' data:; media-src 'self' blob: data: https:; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+            content="default-src 'self' app://0.0.0.1; script-src 'self' app://0.0.0.1; style-src 'self' app://0.0.0.1 'unsafe-inline'; img-src 'self' app://0.0.0.1 https: blob: data:; font-src 'self' app://0.0.0.1 data:; media-src 'self' app://0.0.0.1 blob: data: https:; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
         />
         <title>VRCX</title>
+        <style>
+            html, body { margin: 0; background: #171717; color: #fafafa; }
+        </style>
         <script vite-ignore src="_framework/hybridwebview.js"></script>
     </head>
     <body>

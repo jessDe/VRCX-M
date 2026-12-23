@@ -12,6 +12,10 @@ internal sealed partial class MainPage
     private string channel = "";
     private bool mounted;
     private bool connected;
+    private Grid? startup;
+    private Label? startupStatus;
+    private VerticalStackLayout? startupActions;
+    private ActivityIndicator? startupSpinner;
 
     private void ShowSharedClient(Api api)
     {
@@ -19,22 +23,65 @@ internal sealed partial class MainPage
         lifetime = new();
         var ct = lifetime.Token;
         database = new(Path.Combine(FileSystem.AppDataDirectory, Api.Id(api.UserId) + ".sqlite"));
-        renderer = new HybridWebView { HybridRoot = "wwwroot", DefaultFile = "mobile.html" };
+        renderer = new HybridWebView { HybridRoot = "wwwroot", DefaultFile = "mobile.html", BackgroundColor = Theme.Base };
         renderer.RawMessageReceived += OnClientMessage;
-        Content = renderer;
-        _ = CheckStartup(ct);
+        startupStatus = Theme.Text("Opening the PC interface…", 15, Theme.Muted);
+        startupStatus.HorizontalTextAlignment = TextAlignment.Center;
+        startupSpinner = new ActivityIndicator { Color = Theme.Mint, IsRunning = true };
+        var retry = Theme.Action("Retry PC interface", true);
+        var native = Theme.Action("Use native mode");
+        startupActions = new VerticalStackLayout { IsVisible = false, Spacing = 8, Children = { retry, native } };
+        var title = Theme.Text("VRCX", 24, bold: true);
+        title.HorizontalTextAlignment = TextAlignment.Center;
+        var panel = new VerticalStackLayout
+        {
+            Spacing = 16, Padding = 24, VerticalOptions = LayoutOptions.Center, MaximumWidthRequest = 440,
+            Children = { title, startupSpinner, startupStatus, startupActions }
+        };
+        startup = new Grid { BackgroundColor = Theme.Base, Children = { panel } };
+        retry.Clicked += (_, _) =>
+        {
+            if (!ct.IsCancellationRequested && !mounted && active == api) ShowSharedClient(api);
+        };
+        native.Clicked += async (_, _) =>
+        {
+            if (!ct.IsCancellationRequested && !mounted) await NativeMode();
+        };
+        Content = new Grid { BackgroundColor = Theme.Base, Children = { renderer, startup } };
+        _ = OfferStartupActions(ct);
     }
 
-    private async Task CheckStartup(CancellationToken ct)
+    private async Task OfferStartupActions(CancellationToken ct)
     {
-        try { await Task.Delay(TimeSpan.FromSeconds(35), ct); }
+        try { await Task.Delay(TimeSpan.FromSeconds(10), ct); }
         catch (OperationCanceledException) { return; }
-        if (!mounted && !ct.IsCancellationRequested) await NativeMode(true);
+        // A slow database upgrade or network request must not unload the shared UI.
+        if (!ct.IsCancellationRequested && !mounted && startupActions != null)
+            startupActions.IsVisible = true;
+    }
+
+    private void StartupFailed()
+    {
+        if (mounted || startupActions == null || startupStatus == null || startupSpinner == null) return;
+        startupSpinner.IsRunning = false;
+        startupStatus.Text = "The PC interface couldn’t finish opening. You can retry without signing in again.";
+        startupActions.IsVisible = true;
+    }
+
+    private void EndStartup()
+    {
+        if (startupSpinner != null) startupSpinner.IsRunning = false;
+        if (startup?.Parent is Grid parent) parent.Remove(startup);
+        startup = null;
+        startupStatus = null;
+        startupActions = null;
+        startupSpinner = null;
     }
 
     private void CloseSharedClient()
     {
         StopMonitoring();
+        EndStartup();
         mounted = false;
         channel = "";
         lifetime?.Cancel();
@@ -57,13 +104,11 @@ internal sealed partial class MainPage
         database = null;
     }
 
-    private async Task NativeMode(bool failed)
+    private async Task NativeMode()
     {
         if (renderer == null || active == null) return;
         CloseSharedClient();
         BuildHub();
-        if (failed) await DisplayAlertAsync("Using native mode",
-            "The shared VRCX interface couldn’t open. You can try it again from Me.", "OK");
         await SelectTab(0);
     }
 
@@ -97,8 +142,9 @@ internal sealed partial class MainPage
             {
                 // Only hand the per-view capability to the top-level, packaged MAUI page.
                 channel = Guid.NewGuid().ToString("N");
+                // Return a primitive to WKWebView, not the Promise from the async entry point.
                 await view.EvaluateJavaScriptAsync(
-                    $"if (window === top && /^(https|app):$/.test(location.protocol) && location.host === '0.0.0.1' && location.pathname === '/') window.startVrcx('{channel}');");
+                    $"if (window === top && /^(https|app):$/.test(location.protocol) && location.host === '0.0.0.1' && location.pathname === '/' && typeof window.startVrcx === 'function') void window.startVrcx('{channel}'); true;");
                 return;
             }
             var message = JsonNode.Parse(e.Message);
@@ -110,6 +156,7 @@ internal sealed partial class MainPage
             {
                 case "mounted":
                     mounted = true;
+                    EndStartup();
                     StartAutoSync();
                     Emit("connection", connected);
                     Emit("sync", tabs[4].Text?[2..]);
@@ -175,7 +222,8 @@ internal sealed partial class MainPage
                 case "clipboard": reply["value"] = await Clipboard.Default.GetTextAsync(); break;
                 case "library": await Navigation.PushAsync(new HomePage(api.UserId)); break;
                 case "logout": await Logout(); break;
-                case "native" or "failed": await NativeMode(method == "failed"); return;
+                case "native": await NativeMode(); return;
+                case "failed": StartupFailed(); break;
                 case "unsupported":
                     await DisplayAlertAsync("PC required", "Open VRCX on your computer to use this feature.", "OK");
                     break;
@@ -194,6 +242,11 @@ internal sealed partial class MainPage
         }
         catch (Exception ex)
         {
+            if (e.Message == "ready")
+            {
+                if (!ct.IsCancellationRequested && view == renderer) StartupFailed();
+                return;
+            }
             reply["error"] = ex is SqliteException ? ex.Message : Explain(ex);
         }
         if (!ct.IsCancellationRequested && view == renderer) view.SendRawMessage(reply.ToJsonString());

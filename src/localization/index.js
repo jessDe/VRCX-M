@@ -11,6 +11,8 @@ const localizedStringsUrls = import.meta.glob('./*.json', {
  * @returns {Promise<Object>} A promise that resolves to the localized strings
  */
 async function getLocalizedStrings(code) {
+    const bundled = globalThis.window?.vrcxMobile?.translations;
+    if (bundled) return JSON.parse(bundled[`../localization/${code}.json`] ?? bundled['../localization/en.json']);
     const fallbackUrl = localizedStringsUrls['./en.json'];
     const url = localizedStringsUrls[`./${code}.json`] || fallbackUrl;
 
