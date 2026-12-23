@@ -250,7 +250,7 @@ internal sealed class HomePage : ContentPage
             TextColor = Theme.Ink, IsPassword = true, MaxLength = 256,
             IsSpellCheckEnabled = false, IsTextPredictionEnabled = false
         };
-        var scan = Theme.Action("Scan PC QR code", true);
+        var scan = Theme.Action("Scan PC or server QR", true);
         var connect = Theme.Action(paired ? "Replace code and sync" : "Connect and sync");
         var cancel = Theme.Action("Back to library");
         var forget = Theme.Action("Forget PC and erase local data");
@@ -261,9 +261,9 @@ internal sealed class HomePage : ContentPage
         if (paired) body.Add(Theme.Text(state.Library.Data.Account, 13, Theme.Muted));
         if (!failedLoad)
         {
-            body.Add(Theme.Text("On the same Wi-Fi, open VRCX on your PC. Go to Settings → Integrations → Mobile sync and choose Start sync.", 16));
-            body.Add(Theme.Text(account == null ? "Library only. To sign in and merge history, use Scan PC QR code on the welcome screen."
-                : "Scan your own PC to merge history, favorites, tags and memos. You can also paste a code below.", 15, Theme.Muted));
+            body.Add(Theme.Text("Choose your Docker server’s pairing QR, or start Mobile sync in PC Settings → Integrations.", 16));
+            body.Add(Theme.Text(account == null ? "Library only. To sign in and merge history, scan from the welcome screen."
+                : "Scan a trusted device to merge history, favorites, tags and memos. You can also paste a code below.", 15, Theme.Muted));
             body.Add(scan);
             body.Add(Theme.Card(input, 10));
             body.Add(connect);

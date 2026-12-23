@@ -11,7 +11,7 @@ internal sealed class PairingScanner : ContentPage
     {
         Options = new BarcodeReaderOptions { Formats = BarcodeFormats.TwoDimensional, AutoRotate = true, Multiple = false }
     };
-    private readonly Label hint = Theme.Text("Point your camera at the QR in PC Settings → Integrations → Mobile sync.", 15);
+    private readonly Label hint = Theme.Text("Point your camera at the QR from your VRCX server or PC Mobile sync settings.", 15);
     private bool finished;
 
     private PairingScanner()
@@ -23,7 +23,7 @@ internal sealed class PairingScanner : ContentPage
             Padding = 18, RowSpacing = 16,
             RowDefinitions = { new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto), new(GridLength.Auto) }
         };
-        grid.Add(Theme.Text("Scan PC QR code", 23, bold: true));
+        grid.Add(Theme.Text("Scan PC or server QR", 23, bold: true));
         grid.Add(camera, 0, 1);
         grid.Add(hint, 0, 2);
         var cancel = Theme.Action("Cancel");
@@ -90,7 +90,7 @@ internal sealed class PairingScanner : ContentPage
 
     internal static Task<bool> Confirm(Page page, Pairing pc, bool merge) =>
         page.DisplayAlertAsync(merge ? "Pair and merge data?" : "Connect to PC?",
-            $"Only continue if this is your PC at {pc.Host} for {pc.Account}. " +
+            $"Only continue if this is your {(pc.IsServer ? "server" : "PC")} at {pc.Host} for {pc.Account}. " +
             (merge ? "Share history, private instance details, notifications, favorites, tags and memos both ways. Merged records remain after unpairing."
                    : "Download the PC library and send pending memo edits."), "Connect", "Cancel");
 }

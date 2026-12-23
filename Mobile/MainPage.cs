@@ -112,7 +112,7 @@ internal sealed partial class MainPage : ContentPage
         var title = Theme.Text("Welcome to VRCX", 23, bold: true);
         title.HorizontalTextAlignment = TextAlignment.Center;
         body.Add(title);
-        var scan = Theme.Action("Scan PC QR code", true);
+        var scan = Theme.Action("Scan PC or server QR", true);
         var device = Theme.Action("Sign in with VRChat");
         var library = Theme.Action("Open PC library");
         var message = Theme.Text(feedback, 14, Theme.Amber);
@@ -123,7 +123,7 @@ internal sealed partial class MainPage : ContentPage
             body.Add(resume);
         }
         body.Add(scan);
-        body.Add(Theme.Text("Sign in and merge with your PC. Open Settings → Integrations → Mobile sync on the PC and choose Start sync.", 14, Theme.Muted));
+        body.Add(Theme.Text("Scan your Docker server’s pairing code or start Mobile sync in PC Settings → Integrations.", 14, Theme.Muted));
         scan.Clicked += async (_, _) =>
         {
             body.IsEnabled = false;
@@ -135,7 +135,7 @@ internal sealed partial class MainPage : ContentPage
                 if (!pc.SupportsMerge) throw new InvalidDataException("Update VRCX on the PC to use QR login.");
                 PhoneStore.CheckAccount(await PhoneStore.Load(), pc.Account);
                 if (!await PairingScanner.Confirm(this, pc, true)) return;
-                message.Text = "Contacting VRChat and your PC…";
+                message.Text = "Contacting VRChat…";
                 await SignIn(code);
             }
             catch (Exception ex) { message.Text = Explain(ex); }
@@ -167,7 +167,7 @@ internal sealed partial class MainPage : ContentPage
         {
             var device = await api.StartLogin(ct);
             var pc = pcCode == null ? null : Pairing.Parse(pcCode);
-            if (pc != null)
+            if (pc is { IsServer: false })
             {
                 try { await pc.RequestLogin(device.Code, ct); }
                 catch (Exception) when (!ct.IsCancellationRequested)
@@ -178,7 +178,7 @@ internal sealed partial class MainPage : ContentPage
             var body = new VerticalStackLayout { Padding = new Thickness(24, 42), Spacing = 18 };
             body.Add(Theme.Text("SIGN IN   /   VRCHAT", 14, Theme.Mint, true));
             body.Add(Theme.Text("Confirm your device", 30, bold: true));
-            body.Add(Theme.Text(pc == null ? "Open VRChat, check that the code matches, and approve. Return here when you’re done."
+            body.Add(Theme.Text(pc?.IsServer != false ? "Open VRChat, check that the code matches, and approve. Return here when you’re done."
                 : "In Mobile sync on your PC, check that this code matches and approve within two minutes. Your phone will sign in and merge automatically."));
             body.Add(Theme.Card(Theme.Text(device.Code, 32, Theme.Mint, true)));
             var launch = Theme.Action("Open vrchat.com", true);
@@ -190,7 +190,7 @@ internal sealed partial class MainPage : ContentPage
                 catch { status.Text = "Visit vrchat.com/home/device and enter the code above."; }
             };
             cancel.Clicked += (_, _) => Welcome();
-            if (pc == null) body.Add(launch);
+            if (pc?.IsServer != false) body.Add(launch);
             body.Add(status);
             body.Add(cancel);
             Content = new ScrollView { Content = body };

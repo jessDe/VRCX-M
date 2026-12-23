@@ -4,7 +4,9 @@ VRCX Mobile runs the VRCX Vue client in a .NET 10 MAUI host on Android and iOS. 
 
 ## Sign in
 
-**From your PC** — Sign in with the updated PC build. In **Settings → Integrations → Mobile sync** start sync and leave that page open. On the phone tap **Scan PC QR code**, allow camera access and scan your own PC. Confirm the PC and data sharing. Check the code on both screens and select **Approve matching code** on PC within two minutes. VRChat issues the phone a separate session. The QR contains a private pairing secret, never a password or login cookie. A code scan alone cannot sign someone in.
+**From Docker** — Start the service described in `SERVER.md` on the **Server** branch. Choose **Scan PC or server QR** and scan the output of `docker compose exec server dotnet VRCX.Server.dll pair` or the PC client's **Show server QR**. Confirm the trusted host and account, then use **Open vrchat.com** for your phone's own device approval. If already signed in, scan inside the **PC** library. The phone connects directly to the server even when your PC is off. Direct PC pairing remains available.
+
+**From your PC** — Sign in with the updated PC build. In **Settings → Integrations → Mobile sync** start sync and leave that page open. On the phone tap **Scan PC or server QR**, allow camera access and scan your own PC. Confirm the PC and data sharing. Check the code on both screens and select **Approve matching code** on PC within two minutes. VRChat issues the phone a separate session. The QR contains a private pairing secret, never a password or login cookie. A code scan alone cannot sign someone in.
 
 **Without a PC**
 
@@ -115,7 +117,7 @@ Allow local network access when prompted. A Windows-only iOS compilation checks 
 Open **PC** while signed in, or **Open PC library** from the welcome screen without signing in. The signed-in app checks the VRChat user ID before using the paired library. The signed-out library remains accessible to anyone who can unlock this device.
 
 1. On a trusted Wi-Fi network, open the PC branch of VRCX and sign in. In **Settings → Integrations → Mobile sync**, choose the PC's private IPv4 address and click **Start sync**. Permit TCP 47853 on that private network if necessary.
-2. Tap **Scan PC QR code** to pair. For a replacement, open the PC library's **PC** button first. Pasting remains available. Keep the code secret. Anyone with the code on this network can read and add records while sync is running.
+2. Tap **Scan PC or server QR** to pair. For a replacement, open the PC library's **PC** button first. Pasting remains available. Keep the code secret. Anyone with the code on this network can read and add records while sync is running.
 3. Browse and search people, favorite groups, worlds, avatars, local memos and the most recent 200 visits and friend events. Scroll the filter bar sideways to see every category. Cached VRChat notes and activity are read-only. Local favorites, visits and memos are shared across accounts in the same PC database.
 4. Tap a record in the library or **PC memo** on a live person, world or avatar. Clear the text to delete it. Saving queues the edit. The library syncs on opening and every two minutes while visible. Automatic sync also runs on the signed-in main screen for the matching account. Tap **Sync** for an immediate exchange. The queue holds 50 edits of up to 4,096 characters each. Use **Pending** to resolve changes made on both devices.
 5. Stopping sync, signing out or restarting the desktop revokes the code. Scan the new code from the library's **PC** button. Pending edits for the same account are preserved. Ending sync does not revoke the phone's separate VRChat session.
