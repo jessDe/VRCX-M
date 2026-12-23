@@ -1,0 +1,86 @@
+#nullable enable
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace VRCX.Sync;
+
+internal record Entry(string Kind, string Id, string Name, string Detail, string Groups, string Memo);
+internal record Activity(string Date, string Event, string Name);
+internal record Edit(string Kind, string Id, string Original, string Text);
+internal record Request(string Token, string Account, List<Edit> Edits);
+internal record Snapshot(string Account, List<Entry> Entries, List<Activity> Recent);
+internal record Library(Snapshot Data, List<Edit> Pending, DateTimeOffset Updated)
+{
+    internal static Library Empty => new(new("", [], []), [], default);
+
+    // Keep unsent changes even if the PC removed a favorite or friend in the meantime.
+    internal Library Merge(Snapshot next)
+    {
+        if (Data.Account.Length > 0 && next.Account != Data.Account)
+            throw new InvalidDataException("Forget the previous account before switching.");
+        var index = new Dictionary<(string, string), Entry>();
+        foreach (var item in next.Entries)
+            index.Add((item.Kind, item.Id), item);
+        var remaining = new List<Edit>();
+        foreach (var edit in Pending)
+        {
+            if (!index.TryGetValue((edit.Kind, edit.Id), out var item))
+            {
+                if (edit.Text.Length == 0) continue;
+                item = new(edit.Kind, edit.Id, edit.Id, "", "", "");
+                next.Entries.Add(item);
+            }
+            if (item.Memo != edit.Text) remaining.Add(edit);
+        }
+        return new(next, remaining, DateTimeOffset.UtcNow);
+    }
+}
+
+[JsonSerializable(typeof(Request))]
+[JsonSerializable(typeof(Snapshot))]
+[JsonSerializable(typeof(Library))]
+internal partial class SyncJson : JsonSerializerContext { }
+
+internal static class Protocol
+{
+    internal const int MaxRequest = 4 * 1024 * 1024;
+    internal const int MaxResponse = 64 * 1024 * 1024;
+    internal const int MaxEdits = 50;
+    internal const int MaxMemo = 4096;
+
+    internal static bool IsLan(IPAddress ip)
+    {
+        if (ip.AddressFamily != AddressFamily.InterNetwork) return false;
+        var b = ip.GetAddressBytes();
+        return b[0] == 10 || (b[0] == 172 && b[1] is >= 16 and <= 31)
+            || (b[0] == 192 && b[1] == 168);
+    }
+
+    internal static async Task<byte[]> Read(Stream stream, int limit, CancellationToken ct)
+    {
+        var prefix = new byte[4];
+        await stream.ReadExactlyAsync(prefix, ct);
+        var length = BinaryPrimitives.ReadInt32BigEndian(prefix);
+        if (length <= 0 || length > limit) throw new InvalidDataException("Invalid sync message size.");
+        var data = new byte[length];
+        await stream.ReadExactlyAsync(data, ct);
+        return data;
+    }
+
+    internal static async Task Write(Stream stream, byte[] data, int limit, CancellationToken ct)
+    {
+        if (data.Length > limit) throw new InvalidDataException("Sync message exceeds the size limit.");
+        var prefix = new byte[4];
+        BinaryPrimitives.WriteInt32BigEndian(prefix, data.Length);
+        await stream.WriteAsync(prefix, ct);
+        await stream.WriteAsync(data, ct);
+    }
+}
