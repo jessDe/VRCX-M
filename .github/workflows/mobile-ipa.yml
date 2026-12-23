@@ -1,0 +1,43 @@
+name: VRCX Mobile iPhone IPA
+on:
+  push:
+    branches: [Mobile]
+    paths:
+      - '.github/workflows/mobile-ipa.yml'
+      - 'Mobile/build-ipa.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: Mobile
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Choose Xcode for the pinned iOS workload
+        run: sudo xcode-select --switch /Applications/Xcode_26.5.app/Contents/Developer
+      - uses: actions/setup-dotnet@v5
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+        with:
+          dotnet-version: '10.0.109'
+      - name: Install MAUI for iOS
+        run: dotnet workload install maui-ios --version 10.0.109.1
+      - name: Build and verify iPhone archive
+        run: bash build-ipa.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: VRCX-Mobile-unsigned
+          path: |
+            Mobile/bin/sideload/VRCX-Mobile.ipa
+            Mobile/bin/sideload/VRCX-Mobile.ipa.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

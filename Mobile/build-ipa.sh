@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Build the physical iPhone app for signing by a sideloading tool.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+if [[ "$(uname -s)" != Darwin ]]; then
+    echo "A Mac with Xcode is required to create the native iPhone bundle." >&2
+    exit 1
+fi
+
+xcodebuild -version
+xcrun --sdk iphoneos --show-sdk-version
+dotnet --version
+work="$(mktemp -d)"
+trap 'rm -rf -- "$work"' EXIT
+ipa="$work/VRCX-Mobile.ipa"
+
+dotnet publish VRCX.Mobile.csproj -f net10.0-ios -c Release -r ios-arm64 \
+    -p:TargetFrameworks=net10.0-ios \
+    -p:EnableCodeSigning=false -p:CodesignRequireProvisioningProfile=false \
+    -p:BuildIpa=true -p:IpaPackagePath="$ipa"
+
+# Some SDK configurations print "Created the package" even without a native bundle.
+test -s "$ipa" || { echo "No IPA produced." >&2; exit 1; }
+ditto -x -k "$ipa" "$work/unpacked"
+apps=("$work"/unpacked/Payload/*.app)
+[[ ${#apps[@]} == 1 && -d "${apps[0]}" ]] || { echo "Expected one app in Payload." >&2; exit 1; }
+app="${apps[0]}"
+plist="$app/Info.plist"
+[[ "$(plutil -extract CFBundleIdentifier raw "$plist")" == app.vrcx.mobile ]]
+[[ "$(plutil -extract CFBundleSupportedPlatforms.0 raw "$plist")" == iPhoneOS ]]
+binary="$app/$(plutil -extract CFBundleExecutable raw "$plist")"
+test -x "$binary"
+xcrun lipo "$binary" -verify_arch arm64
+xcrun vtool -show-build "$binary" | grep -Ei 'platform[[:space:]]+IOS[[:space:]]*$'
+
+mkdir -p bin/sideload
+cp "$ipa" bin/sideload/VRCX-Mobile.ipa
+cd bin/sideload
+shasum -a 256 VRCX-Mobile.ipa | tee VRCX-Mobile.ipa.sha256
+echo "Verified unsigned iPhone archive at $PWD/VRCX-Mobile.ipa"

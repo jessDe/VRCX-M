@@ -36,6 +36,22 @@ Install the **-Signed.apk** in `bin/Debug/net10.0-android/` on a test device. Th
 
 ## Build iOS
 
+### Unsigned IPA for sideloading
+
+On a Mac with Xcode 26.5 selected, install .NET SDK 10.0.109 and run these commands from the repository root.
+
+```sh
+cd Mobile
+dotnet workload install maui-ios --version 10.0.109.1
+bash build-ipa.sh
+```
+
+The script checks the app bundle, device platform and ARM64 executable before copying the archive to `Mobile/bin/sideload/VRCX-Mobile.ipa`. It also writes a SHA-256 checksum. Import the IPA into a sideloading tool that signs the app for your device. The archive has no Apple provisioning profile or distribution signature.
+
+The **VRCX Mobile iPhone IPA** workflow runs on a GitHub-hosted Mac when its workflow file or the packaging script changes on the `Mobile` branch. Enable Actions on your fork before pushing. Download the **VRCX-Mobile-unsigned** artifact from the successful run and unzip the outer artifact once. Keep the IPA itself intact.
+
+### Simulator and signed archives
+
 Use a Mac with a compatible Xcode installation and .NET 10 SDK. On Apple silicon, build the iOS simulator app with
 
 ```sh
