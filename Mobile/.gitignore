@@ -1,0 +1,4 @@
+bin/
+*.keystore
+*.p12
+*.mobileprovision
