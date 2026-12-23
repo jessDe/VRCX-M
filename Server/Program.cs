@@ -1,6 +1,5 @@
 using System.Net;
 using System.Runtime.InteropServices;
-using QRCoder;
 using VRCX.Server;
 using VRCX.Sync;
 
@@ -20,11 +19,14 @@ try
     {
         case "pair":
             var code = state.Code();
-            using (var data = QRCodeGenerator.GenerateQrCode(code, QRCodeGenerator.ECCLevel.M))
-            using (var qr = new AsciiQRCode(data))
-                Console.WriteLine(qr.GetGraphicSmall(drawQuietZones: true, invert: true));
-            Console.WriteLine("Private pairing code for PC and mobile");
+            Console.WriteLine("Keep this pairing code private. Use pair-image if the terminal QR wraps.");
             Console.WriteLine(code);
+            QrDisplay.Print(code);
+            return 0;
+        case "pair-image":
+            if (!Console.IsOutputRedirected)
+                throw new InvalidDataException("Redirect the output to a private file with docker compose exec -T server dotnet VRCX.Server.dll pair-image > pairing.html");
+            Console.WriteLine(QrDisplay.ImagePage(state.Code()));
             return 0;
         case "code":
             Console.WriteLine(state.Code());
@@ -46,7 +48,7 @@ try
             if (action == "status") Console.WriteLine(healthy ? state.Read("health") : "Server offline");
             return healthy ? 0 : 1;
         case "serve": break;
-        default: throw new InvalidDataException("Use serve, pair, code, rotate, login, logout, status or health.");
+        default: throw new InvalidDataException("Use serve, pair, pair-image, code, rotate, login, logout, status or health.");
     }
     state.Initialize();
     using var server = new SyncServer(state.Domain == null ? IPAddress.Any : null, State.Port, state.Account, state.Connection,
@@ -75,5 +77,6 @@ try
     return 0;
 }
 catch (OperationCanceledException) { return 0; }
+catch (VRCX.Server.VRChat.ApiError ex) { Console.Error.WriteLine(ex.Message); return 1; }
 catch (InvalidDataException ex) { Console.Error.WriteLine(ex.Message); return 1; }
 catch (Exception ex) { Console.Error.WriteLine($"VRCX command failed ({ex.GetType().Name})."); return 1; }

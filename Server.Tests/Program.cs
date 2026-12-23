@@ -2,7 +2,23 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using VRCX.Server;
+using VRCX.Server.VRChat;
 using VRCX.Sync;
+
+const string publicCode = "ABCD1234";
+const string secret = "dc_private";
+const string complete = "https://vrchat.com/home/device?code=ABCD1234&source=app&locale=en";
+if (DeviceCode.ApprovalLink(complete, publicCode, secret).AbsoluteUri != complete)
+    throw new Exception("Lost the verification URL returned by VRChat");
+foreach (var invalid in new[] { "", complete.Replace("https:", "http:"), complete.Replace("vrchat.com", "vrchat.com.example.org"),
+    complete.Replace("vrchat.com", "vrchat.com@other.example.org"), complete.Replace(publicCode, "OTHER"),
+    complete + "&deviceCode=dc_private", complete + "&secret=dc%5Fprivate" })
+{
+    if (DeviceCode.ApprovalLink(invalid, publicCode, secret).AbsoluteUri != "https://vrchat.com/home/device?code=ABCD1234&source=app")
+        throw new Exception("Unsafe device approval link");
+}
+Console.WriteLine("Passed VRChat verification URL, account code and polling secret checks");
+await TestLogin.Run();
 
 var dir = Directory.CreateTempSubdirectory("VRCX-test-");
 try
@@ -12,6 +28,9 @@ try
     var code = state.Code();
     var tunnel = new State(dir.FullName, state.Account, IPAddress.Loopback, "sync.example.com");
     var publicPeer = Pairing.Parse(tunnel.Code());
+    var page = QrDisplay.ImagePage(tunnel.Code());
+    if (!page.Contains("data:image/png;base64,iVBOR") || page.Contains(publicPeer.Token))
+        throw new Exception("Invalid offline QR page");
     if (publicPeer.Domain != tunnel.Domain || publicPeer.Port != 443 || !publicPeer.IsServer ||
         publicPeer.Token != Pairing.Parse(code).Token || !publicPeer.Pin.SequenceEqual(Pairing.Parse(code).Pin))
         throw new Exception("Tunnel pairing changed the server identity");

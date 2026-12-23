@@ -15,7 +15,12 @@ internal sealed class Tracker(State state)
         if (state.Read(Session) != null) throw new InvalidDataException("Log out the existing tracker session first.");
         using var api = new Api();
         var device = await api.StartLogin(ct);
-        Console.WriteLine($"Open {device.Link} and verify the code {device.Code} for your server account.");
+        Console.WriteLine("Sign in to your server account at https://vrchat.com/home/login in a browser first.");
+        Console.WriteLine("Scan with your phone camera or copy the entire link into that same signed-in browser.");
+        if (!Console.IsOutputRedirected) QrDisplay.Print(device.Link.AbsoluteUri);
+        Console.WriteLine(device.Link.AbsoluteUri);
+        Console.WriteLine($"Approve only if the code matches {device.Code}. Keep this terminal open.");
+        Console.WriteLine("If you reach the Hello page, finish signing in and reopen the complete link in the same browser.");
         var interval = device.Interval;
         while (DateTimeOffset.UtcNow < device.Expires)
         {
@@ -33,6 +38,7 @@ internal sealed class Tracker(State state)
                 return;
             }
             catch (ApiError ex) when (ex.Status == 429) { interval += 5; }
+            catch (HttpRequestException) { Console.WriteLine("Waiting for VRChat to reconnect."); }
         }
         throw new InvalidDataException("Device approval expired. Run login again.");
     }

@@ -59,6 +59,14 @@ The pair command prints a private QR and text code to your terminal. Use a dark 
 
 ## Connect both clients
 
+If the terminal QR is hard to scan, the **Show server QR** button in a paired PC client displays the same code. Alternatively, in a private directory on the Docker host run the following command and open the resulting file locally in your browser.
+
+```sh
+docker compose exec -T server dotnet VRCX.Server.dll pair-image > pairing.html
+```
+
+The HTML contains a private pairing image and works offline. Scan it with VRCX Mobile, then delete the file. Anyone with a copy can access your synced data. Avoid shared or web-accessible folders and cloud photo backups. Keep this pairing QR separate from the temporary VRChat approval QR printed by `login`.
+
 Back up existing databases first. Use matching versions of the **PC** and **Mobile** branches. Avoid opening the same PC database with two VRCX processes.
 
 - **PC** — Sign in as the configured account. Go to Settings → Integrations → Mobile sync → Docker server. Stop direct phone sync if running. Paste the server code and select **Connect and merge**. The client remembers the pairing and reconnects on login. **Show server QR** lets a phone scan from the PC screen. **Sync now** runs an immediate refresh. **Disconnect and forget** removes the saved link and leaves merged records intact.
@@ -71,7 +79,7 @@ History is additive and uses the existing record keys. Events observed by two cl
 
 ## Optional always-on tracking
 
-With `VRCX_TRACKING=true`, recreate the service if the setting changed. Authorize the tracker separately from your phone or desktop.
+With `VRCX_TRACKING=true`, recreate the service if the setting changed. Authorize the tracker separately from your phone or desktop. First [sign in to VRChat](https://vrchat.com/home/login) in the browser you will use for approval.
 
 ```sh
 docker compose up -d
@@ -79,7 +87,9 @@ docker compose exec server dotnet VRCX.Server.dll login
 docker compose exec server dotnet VRCX.Server.dll status
 ```
 
-Open the displayed VRChat device link, verify the code and approve using the configured account. The tracker checks for a session every few seconds and reconnects after network outages. It records online/offline transitions, shared friend locations, status changes, friend additions and removals from the VRChat WebSocket. Events missed while offline cannot be reconstructed. In-game proximity, players in your room and local game logs require a game client. Use the mobile log importer or PC log reader and sync afterwards.
+Scan the login QR with your phone camera or paste the entire URL, including its query string, into that signed-in browser. Check the code and approve your own server. Leave the terminal open until it confirms authorization. If you land on the Hello page, finish signing in and reopen the full link in the same browser. Run the login command again for a fresh code if it expired. This temporary QR is separate from the server pairing QR.
+
+The tracker checks for a session every few seconds and reconnects after network outages. It records online/offline transitions, shared friend locations, status changes, friend additions and removals from the VRChat WebSocket. Events missed while offline cannot be reconstructed. In-game proximity, players in your room and local game logs require a game client. Use the mobile log importer or PC log reader and sync afterwards.
 
 To stop tracking and request session revocation, use `docker compose exec server dotnet VRCX.Server.dll logout`. For an expired session use logout then login again. Changing the tracking flag alone pauses tracking and retains its saved session. With tracking disabled the server does not need VRChat credentials.
 

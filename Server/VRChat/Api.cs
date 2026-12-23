@@ -29,29 +29,50 @@ internal static class Fields
         DateTimeOffset.TryParse(date, out var time) ? time.ToLocalTime().ToString("g") : date;
 }
 
-internal sealed record DeviceCode(string Secret, string Code, DateTimeOffset Expires, int Interval)
+internal sealed record DeviceCode(string Secret, string Code, DateTimeOffset Expires, int Interval, Uri Link)
 {
-    internal Uri Link => new("https://vrchat.com/home/device?source=app&code=" + Uri.EscapeDataString(Code));
+    internal static Uri ApprovalLink(string complete, string code, string secret)
+    {
+        // Only display the public verification URL. The polling secret stays in this process.
+        if (Uri.TryCreate(complete, UriKind.Absolute, out var link) &&
+            link.Scheme == Uri.UriSchemeHttps && link.Host == "vrchat.com" && link.IsDefaultPort &&
+            link.UserInfo.Length == 0 && link.Fragment.Length == 0 &&
+            link.AbsolutePath.StartsWith("/home/", StringComparison.Ordinal) &&
+            System.Web.HttpUtility.ParseQueryString(link.Query)["code"] == code &&
+            !Uri.UnescapeDataString(link.AbsoluteUri).Contains(secret, StringComparison.Ordinal))
+            return link;
+        return new Uri("https://vrchat.com/home/device?code=" + Uri.EscapeDataString(code) + "&source=app");
+    }
 }
 
 internal sealed class Api : IDisposable
 {
     private static readonly Uri Root = new("https://api.vrchat.cloud/api/1/");
-    internal const string Agent = "VRCX-Server/1.0.0 (https://github.com/jessDe/VRCX-M)";
+    internal const string Agent = "VRCX-Server/1.0.1 (https://github.com/jessDe/VRCX-M)";
     private readonly HttpClient http;
-    private readonly CookieContainer cookies = new();
+    private readonly CookieContainer cookies;
+    private string? approvedAccount;
     private DateTimeOffset retryAfter;
     internal JsonObject Me { get; private set; } = new();
     internal string UserId => Me.Text("id");
     internal string Session => cookies.GetCookies(new Uri(Root, "auth/user"))["auth"]?.Value ?? "";
 
-    internal Api(HttpMessageHandler? transport = null)
+    // Keep approval, profile verification and subsequent requests on the same
+    // managed cookie jar, isolated from the browser used to authorize the device.
+    internal static SocketsHttpHandler CreateTransport() => new()
     {
-        http = new HttpClient(transport ?? new HttpClientHandler
-        {
-            UseCookies = false, AllowAutoRedirect = false,
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
-        })
+        UseCookies = true, AllowAutoRedirect = false,
+        AutomaticDecompression = DecompressionMethods.All,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+    };
+
+    internal Api() : this(CreateTransport()) { }
+    internal Api(SocketsHttpHandler handler) : this(handler, handler.CookieContainer) { }
+
+    internal Api(HttpMessageHandler transport, CookieContainer cookieJar)
+    {
+        cookies = cookieJar;
+        http = new HttpClient(transport)
         {
             BaseAddress = Root, Timeout = TimeSpan.FromSeconds(25), MaxResponseContentBufferSize = 12 * 1024 * 1024
         };
@@ -73,13 +94,9 @@ internal sealed class Api : IDisposable
         if (!Root.IsBaseOf(uri) || uri.UserInfo.Length != 0) throw new InvalidOperationException();
         if (DateTimeOffset.UtcNow < retryAfter) throw new ApiError(429, "VRChat is limiting requests. Try again shortly.");
         using var request = new HttpRequestMessage(new HttpMethod(method), uri);
-        var header = cookies.GetCookieHeader(uri);
-        if (header != "") request.Headers.Add("Cookie", header);
         if (method != "GET")
             request.Content = new StringContent(body?.ToJsonString() ?? "{}", Encoding.UTF8, "application/json");
         using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
-        if (response.Headers.TryGetValues("Set-Cookie", out var values))
-            foreach (var value in values) cookies.SetCookies(uri, value);
         var raw = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
@@ -115,21 +132,30 @@ internal sealed class Api : IDisposable
         if (secret.Length == 0) throw new InvalidDataException("VRChat did not return a device code.");
         int.TryParse(device.Text("interval"), out var interval);
         int.TryParse(device.Text("expiresIn"), out var seconds);
-        return new(secret, code, DateTimeOffset.UtcNow.AddSeconds(seconds > 0 ? seconds : 300), Math.Max(interval, 5));
+        var link = DeviceCode.ApprovalLink(device.Text("verificationUrlComplete"), code, secret);
+        return new(secret, code, DateTimeOffset.UtcNow.AddSeconds(seconds > 0 ? seconds : 300), Math.Max(interval, 5), link);
     }
 
     internal async Task<bool> CheckLogin(DeviceCode device, CancellationToken ct)
     {
-        var data = await Send("auth/device/status", "POST", new() { ["deviceCode"] = device.Secret }, ct);
-        if (data["user"] is JsonObject user)
+        // Device codes are single-use. Retry only the profile request after approval.
+        if (approvedAccount == null)
         {
-            SetUser(user);
-            return true;
+            var data = await Send("auth/device/status", "POST", new() { ["deviceCode"] = device.Secret }, ct);
+            if (data.Text("status") == "slow_down") throw new ApiError(429, "Please wait before checking again.");
+            if (data.Text("status") is "denied" or "expired" or "access_denied")
+                throw new ApiError(400, "Sign-in declined or expired. Start a new sign-in.");
+            if (data["user"] is not JsonObject && data.Text("status") != "approved")
+                return false;
+            if (Session.Length == 0)
+                throw new ApiError(401, "Device approved, but no VRChat session cookie was received. Start a new sign-in.");
+            approvedAccount = data["user"].Text("id");
         }
-        if (data.Text("status") == "slow_down") throw new ApiError(429, "Please wait before checking again.");
-        if (data.Text("status") is "denied" or "expired" or "access_denied")
-            throw new ApiError(400, "Sign-in declined or expired. Start a new sign-in.");
-        return false;
+        var profile = (await Send("auth/user", ct: ct)).AsObject();
+        if (approvedAccount.Length > 0 && profile.Text("id") != approvedAccount)
+            throw new ApiError(401, "VRChat returned a different account after approval. Start a new sign-in.");
+        SetUser(profile);
+        return true;
     }
 
     internal async Task Restore(string token, CancellationToken ct)
@@ -143,8 +169,10 @@ internal sealed class Api : IDisposable
 
     private void SetUser(JsonObject user)
     {
-        if (user.Text("id").Length == 0 || Session.Length == 0)
-            throw new ApiError(401, "VRChat did not return a valid session. Please sign in again.");
+        if (user.Text("id").Length == 0)
+            throw new ApiError(401, "VRChat did not return a signed-in profile. Please sign in again.");
+        if (Session.Length == 0)
+            throw new ApiError(401, "VRChat cleared the session during account verification. Please sign in again.");
         Me = user;
     }
 
