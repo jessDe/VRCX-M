@@ -9,8 +9,8 @@
     <Nullable>enable</Nullable>
     <ApplicationTitle>VRCX Mobile</ApplicationTitle>
     <ApplicationId>app.vrcx.mobile</ApplicationId>
-    <ApplicationDisplayVersion>1.1.0</ApplicationDisplayVersion>
-    <ApplicationVersion>2</ApplicationVersion>
+    <ApplicationDisplayVersion>1.2.0</ApplicationDisplayVersion>
+    <ApplicationVersion>3</ApplicationVersion>
     <SupportedOSPlatformVersion Condition="'$(TargetFramework)' == 'net10.0-ios'">15.0</SupportedOSPlatformVersion>
     <SupportedOSPlatformVersion Condition="'$(TargetFramework)' == 'net10.0-android'">24.0</SupportedOSPlatformVersion>
     <AndroidPackageFormats Condition="'$(TargetFramework)' == 'net10.0-android'">apk</AndroidPackageFormats>
@@ -18,8 +18,15 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.20" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
+    <MauiAsset Include="wwwroot/**/*" LogicalName="wwwroot/%(RecursiveDir)%(Filename)%(Extension)" />
+    <MauiAsset Include="../images/VRCX.png" LogicalName="vrcx.png" />
+    <MauiAsset Include="../LICENSE" LogicalName="VRCX-LICENSE.txt" />
     <Compile Include="../Sync/*.cs" Link="Sync/%(Filename)%(Extension)" />
     <MauiIcon Include="Resources/appicon.svg" ForegroundFile="Resources/mark.svg" Color="#10232C" />
     <MauiSplashScreen Include="Resources/mark.svg" Color="#10232C" BaseSize="112,112" />
   </ItemGroup>
+  <Target Name="RequireMobileUI" BeforeTargets="PrepareForBuild" Condition="!Exists('wwwroot/mobile.html')">
+    <Error Text="Run npm run build:mobile in the repository root before building the mobile client." />
+  </Target>
 </Project>

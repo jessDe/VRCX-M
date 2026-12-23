@@ -40,6 +40,11 @@ export const wsState = reactive({
 });
 
 export function initWebsocket() {
+    if (window.vrcxMobile) {
+        window.addEventListener('vrcx:connection', updateMobileConnection);
+        window.addEventListener('vrcx:pipeline', receiveMobileMessage);
+        return;
+    }
     if (!watchState.isFriendsLoaded || webSocket !== null) {
         return;
     }
@@ -57,6 +62,23 @@ export function initWebsocket() {
         .catch((err) => {
             console.error('WebSocket init error:', err);
         });
+}
+
+function updateMobileConnection({ detail }) {
+    wsState.connected = detail;
+}
+
+function receiveMobileMessage({ detail }) {
+    if (!watchState.isLoggedIn || detail === lastWebSocketMessage) return;
+    lastWebSocketMessage = detail;
+    let json;
+    try {
+        json = JSON.parse(detail);
+        if (typeof json.content === 'string') json.content = JSON.parse(json.content);
+    } catch { return; }
+    wsState.messageCount++;
+    wsState.bytesReceived += detail.length;
+    handlePipeline({ json });
 }
 
 /**
@@ -154,6 +176,10 @@ function connectWebSocket(token) {
  * @returns {void}
  */
 export function closeWebSocket() {
+    if (window.vrcxMobile) {
+        window.removeEventListener('vrcx:connection', updateMobileConnection);
+        window.removeEventListener('vrcx:pipeline', receiveMobileMessage);
+    }
     const socket = webSocket;
     if (socket === null) {
         return;

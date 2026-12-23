@@ -21,7 +21,7 @@
             </SettingsItem>
         </SettingsGroup>
 
-        <SettingsGroup :title="t('view.settings.notifications.notifications.desktop_notifications.header')">
+        <SettingsGroup v-if="!mobile" :title="t('view.settings.notifications.notifications.desktop_notifications.header')">
             <SettingsItem :label="t('view.settings.notifications.notifications.desktop_notifications.when_to_display')">
                 <Select :model-value="desktopToast" @update:model-value="setDesktopToast">
                     <SelectTrigger size="sm">
@@ -69,7 +69,7 @@
             </SettingsItem>
         </SettingsGroup>
 
-        <SettingsGroup :title="t('view.settings.notifications.notifications.notification_alarm')">
+        <SettingsGroup v-if="!mobile" :title="t('view.settings.notifications.notifications.notification_alarm')">
             <SettingsItem
                 :label="t('view.settings.notifications.notifications.notification_alarm')"
                 :description="t('view.settings.notifications.notifications.notification_alarm_description')">
@@ -123,7 +123,7 @@
             </SettingsItem>
         </SettingsGroup>
 
-        <SettingsGroup :title="t('view.settings.notifications.notifications.text_to_speech.header')">
+        <SettingsGroup v-if="!mobile || hasSpeech" :title="t('view.settings.notifications.notifications.text_to_speech.header')">
             <SettingsItem :label="t('view.settings.notifications.notifications.text_to_speech.when_to_play')">
                 <Select :model-value="notificationTTS" @update:model-value="saveNotificationTTS">
                     <SelectTrigger size="sm">
@@ -265,6 +265,8 @@
     import SettingsItem from '../SettingsItem.vue';
 
     const { t } = useI18n();
+    const mobile = !!window.vrcxMobile;
+    const hasSpeech = !!window.speechSynthesis;
 
     const notificationsSettingsStore = useNotificationsSettingsStore();
 

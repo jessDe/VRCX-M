@@ -1,6 +1,7 @@
 <template>
     <template v-if="watchState.isLoggedIn">
-        <div class="flex flex-col flex-1 h-full min-h-0 min-w-0 overflow-hidden">
+        <component v-if="mobileLayout" :is="mobileLayout" />
+        <div v-else class="flex flex-col flex-1 h-full min-h-0 min-w-0 overflow-hidden">
             <SidebarProvider
                 :open="sidebarOpen"
                 :width="navWidth"
@@ -83,7 +84,7 @@
         <GlobalToolsDialogs />
         <ChangelogDialog />
         <WhatsNewDialog />
-        <SpotlightDialog />
+        <SpotlightDialog v-if="!mobileLayout" />
     </template>
 </template>
 
@@ -127,6 +128,7 @@
     import SpotlightDialog from '../../components/onboarding/SpotlightDialog.vue';
 
     const router = useRouter();
+    const mobileLayout = window.vrcxMobile?.layout;
     const { t } = useI18n();
 
     const appearanceSettingsStore = useAppearanceSettingsStore();

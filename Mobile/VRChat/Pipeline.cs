@@ -36,7 +36,8 @@ internal record FeedEvent(string Type, string UserId, string Name, string Messag
 internal static class Pipeline
 {
     // One foreground connection. Events are never written to logs or the sync database.
-    internal static async Task Listen(Api api, Action<FeedEvent> receive, Action<bool> connected, CancellationToken ct)
+    internal static async Task Listen(Api api, Action<FeedEvent> receive, Action<bool> connected, CancellationToken ct,
+        Action<string>? forward = null)
     {
         var delay = 5;
         while (!ct.IsCancellationRequested)
@@ -63,6 +64,8 @@ internal static class Pipeline
                     if (!part.EndOfMessage) continue;
                     try
                     {
+                        if (part.MessageType == WebSocketMessageType.Text)
+                            forward?.Invoke(System.Text.Encoding.UTF8.GetString(stream.GetBuffer(), 0, (int)stream.Length));
                         if (FeedEvent.Parse(stream.GetBuffer().AsSpan(0, (int)stream.Length)) is { } item) receive(item);
                     }
                     catch (System.Text.Json.JsonException) { }

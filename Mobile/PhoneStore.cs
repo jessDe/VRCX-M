@@ -9,7 +9,7 @@ internal record PhoneState(string Code, Library Library)
 {
     internal static PhoneState Empty => new("", Library.Empty);
 
-    internal async Task<PhoneState> SaveEdit(Edit edit, VRCX.Sync.Entry? item = null)
+    internal PhoneState WithEdit(Edit edit, VRCX.Sync.Entry? item = null)
     {
         var pending = Library.Pending.Where(e => e.Kind != edit.Kind || e.Id != edit.Id).ToList();
         if (edit.Original != edit.Text) pending.Add(edit);
@@ -17,7 +17,12 @@ internal record PhoneState(string Code, Library Library)
         var data = Library.Data;
         if (item != null && edit.Text.Length > 0 && !data.Entries.Any(e => e.Id == item.Id && e.Kind == item.Kind))
             data = data with { Entries = [..data.Entries, item] };
-        var next = this with { Library = Library with { Pending = pending, Data = data } };
+        return this with { Library = Library with { Pending = pending, Data = data } };
+    }
+
+    internal async Task<PhoneState> SaveEdit(Edit edit, VRCX.Sync.Entry? item = null)
+    {
+        var next = WithEdit(edit, item);
         await PhoneStore.Save(next);
         return next;
     }
@@ -37,6 +42,31 @@ internal static class PhoneStore
     {
         await Gate.WaitAsync();
         try { return await Read(); }
+        finally { Gate.Release(); }
+    }
+
+    // Serialize the entire read/modify/write with automatic sync. Never silently
+    // rebase a stale editor on top of a change made by the computer.
+    internal static async Task<int> QueueMemo(string account, string kind, string id, string previous,
+        string text, CancellationToken ct)
+    {
+        await Gate.WaitAsync(ct);
+        try
+        {
+            var state = await Read();
+            if (state.Code.Length == 0 || state.Library.Data.Account != account)
+                throw new InvalidDataException("Open PC and pair this account first.");
+            var entry = state.Library.Data.Entries.Find(e => e.Kind == kind && e.Id == id)
+                ?? new VRCX.Sync.Entry(kind, id, id, "", "", "");
+            var draft = state.Library.Pending.Find(e => e.Kind == kind && e.Id == id);
+            if ((draft?.Text ?? entry.Memo) != previous || (draft != null && draft.Original != entry.Memo))
+                throw new InvalidDataException("The memo changed. Review it in the PC library.");
+            if (text.Length > Protocol.MaxMemo || entry.Memo.Length > Protocol.MaxMemo)
+                throw new InvalidDataException("Edit memos over 4,096 characters on PC.");
+            var next = state.WithEdit(new(kind, id, entry.Memo, text), entry);
+            await Write(next);
+            return next.Library.Pending.Count;
+        }
         finally { Gate.Release(); }
     }
 

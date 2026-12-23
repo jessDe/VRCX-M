@@ -19,6 +19,7 @@
     "main": "src-electron/main.js",
     "scripts": {
         "dev": "vite serve src",
+        "build:mobile": "vite build src --config src/mobile/vite.config.js",
         "localization": "node ./src/shared/utils/localizationHelperCLI.js",
         "format": "oxfmt",
         "format:check": "oxfmt --check",

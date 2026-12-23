@@ -185,6 +185,7 @@
         uiStore.handleBreadcrumbClick(index);
     }
 
+    const mobile = !!window.vrcxMobile;
     const dialogStyle = computed(() => {
         if (activeType.value !== 'user' || !appearanceSettingsStore.displayVRCProfileBackgrounds) {
             return {};
@@ -236,7 +237,7 @@
 
 <template>
     <Dialog v-if="isOpen" v-model:open="isOpen">
-        <DialogContent :class="dialogClass" style="top: 10vh" :show-close-button="false" :style="dialogStyle">
+        <DialogContent :class="dialogClass" style="top: 10vh" :show-close-button="mobile" :style="dialogStyle">
             <Breadcrumb
                 v-if="shouldShowBreadcrumbs"
                 class="mb-2 flex-shrink-0 rounded-xl bg-(--profile-card) w-fit pr-4">

@@ -34,6 +34,8 @@
     import { TooltipProvider } from './components/ui/tooltip';
     import { createGlobalStores } from './stores';
     import { initNoty } from './plugins/noty';
+    import { authRequest } from './api';
+    import { runLoginSuccessFlow } from './coordinators/authCoordinator';
 
     import AlertDialogModal from './components/ui/alert-dialog/AlertDialogModal.vue';
     import DatabaseUpgradeDialog from './components/dialogs/DatabaseUpgradeDialog.vue';
@@ -80,6 +82,19 @@
     });
 
     onMounted(async () => {
+        if (window.vrcxMobile) {
+            const { call } = window.vrcxMobile;
+            try {
+                if (!(await store.vrcx.waitForDatabaseInit())) throw new Error('Database initialization failed');
+                await window.vrcxMobile.initMemos();
+                await authRequest.getConfig();
+                runLoginSuccessFlow(await call('me'));
+            } catch (error) {
+                console.error('Mobile login', error);
+                await call('failed');
+            }
+            return;
+        }
         if (await store.vrcx.waitForDatabaseInit()) {
             getGameLogTable();
             await store.auth.migrateStoredUsers();

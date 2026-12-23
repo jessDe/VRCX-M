@@ -4,7 +4,7 @@
             <div class="shrink-0 p-1.5">
                 <span class="text-lg font-semibold text-foreground">{{ t('view.settings.header') }}</span>
             </div>
-            <TabsUnderline default-value="system" :items="settingsTabs" :unmount-on-hide="false" fill>
+            <TabsUnderline :default-value="settingsTabs[0].value" :items="settingsTabs" :unmount-on-hide="false" fill>
                 <template #system>
                     <SystemTab />
                 </template>
@@ -58,7 +58,7 @@
         { value: 'media', label: t('view.settings.category.media') },
         { value: 'integrations', label: t('view.settings.category.integrations') },
         { value: 'advanced', label: t('view.settings.category.advanced') }
-    ]);
+    ].filter(({ value }) => !window.vrcxMobile || ['interface', 'social', 'notifications'].includes(value)));
 
     onBeforeMount(() => {
         const menuItem = document.querySelector('li[role="menuitem"].is-active');

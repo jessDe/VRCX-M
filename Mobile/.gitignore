@@ -1,4 +1,5 @@
 bin/
+wwwroot/
 *.keystore
 *.p12
 *.mobileprovision

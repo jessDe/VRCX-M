@@ -71,7 +71,17 @@
                 </Dialog>
             </SettingsItem>
 
-            <SettingsItem v-if="!isLinux" :label="t('view.settings.appearance.appearance.zoom')">
+            <SettingsItem v-if="mobile" :label="t('view.settings.appearance.appearance.theme_mode')">
+                <Select :model-value="appearanceSettingsStore.themeMode" @update:modelValue="navTheme.handleThemeSelect">
+                    <SelectTrigger size="sm"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                        <SelectItem v-for="mode in navTheme.themes.value" :key="mode" :value="mode">
+                            {{ navTheme.themeDisplayName(mode) }}
+                        </SelectItem>
+                    </SelectContent>
+                </Select>
+            </SettingsItem>
+            <SettingsItem v-if="!mobile && !isLinux" :label="t('view.settings.appearance.appearance.zoom')">
                 <NumberField
                     v-model="zoomLevel"
                     :step="1"
@@ -86,7 +96,7 @@
                 </NumberField>
             </SettingsItem>
 
-            <SettingsItem :label="t('view.settings.appearance.appearance.show_notification_icon_dot')" toggle>
+            <SettingsItem v-if="!mobile" :label="t('view.settings.appearance.appearance.show_notification_icon_dot')" toggle>
                 <Switch
                     :model-value="notificationIconDot"
                     :ariaLabel="t('view.settings.appearance.appearance.show_notification_icon_dot')"
@@ -235,7 +245,7 @@
             </SettingsItem>
         </SettingsGroup>
 
-        <SettingsGroup :title="t('view.settings.interface.navigation.header')">
+        <SettingsGroup v-if="!mobile" :title="t('view.settings.interface.navigation.header')">
             <SettingsItem :label="t('view.settings.interface.navigation.show_new_dashboard_button')" toggle>
                 <Switch
                     :model-value="showNewDashboardButton"
@@ -495,6 +505,7 @@
     import ColorPickerButton from '@/components/ColorPickerButton.vue';
     import TableLimitsDialog from '@/components/dialogs/TableLimitsDialog.vue';
     import { saveSortFavoritesOption } from '@/coordinators/favoriteCoordinator';
+    import { useNavTheme } from '@/components/nav-menu/composables/useNavTheme';
 
     import SettingsGroup from '../SettingsGroup.vue';
     import SettingsItem from '../SettingsItem.vue';
@@ -502,6 +513,8 @@
     const { t } = useI18n();
 
     const appearanceSettingsStore = useAppearanceSettingsStore();
+    const mobile = !!window.vrcxMobile;
+    const navTheme = useNavTheme({ t, appearanceSettingsStore });
     const { saveOpenVROption, updateVRConfigVars } = useVrStore();
 
     const {

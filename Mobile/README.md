@@ -1,14 +1,26 @@
 # VRCX Mobile
 
-VRCX Mobile is an unofficial .NET 10 MAUI client. Open **Mobile/VRCX.Mobile.csproj** in your IDE. Use it independently with VRChat or connect a local library from the **PC** branch. The desktop source in this checkout is retained for reference.
+VRCX Mobile runs the VRCX Vue client in a .NET 10 MAUI host on Android and iOS. The packaged app uses the same `src/app.js`, Pinia stores, router, views, dialogs, styles, translations and database schema as the desktop source in this branch. `src/mobile/` provides touch navigation and the mobile bridge. It runs independently of your PC. Pair with the **PC** branch for optional library sync.
 
 ## Sign in
 
 Choose **Sign in with VRChat** and then **Open vrchat.com**. In the browser, sign into VRChat, complete any verification and approve only if the device code matches. Return to VRCX. If the browser does not open, enter the displayed code at [VRChat device approval](https://vrchat.com/home/device). Never share a sign-in code.
 
-The [device flow](https://next.vrchat.community/reference/create-device-code) keeps your password in VRChat's browser flow. VRCX stores a session cookie using platform secure storage. **Me → Sign out** removes the saved session and requests server logout. It leaves local status presets and the PC library in place. PC pairing uses a separate code. Neither code goes to the other service.
+The [device flow](https://next.vrchat.community/reference/create-device-code) keeps your password in VRChat's browser flow. VRCX stores a session cookie using platform secure storage. The native host handles authenticated requests and the foreground WebSocket. **More → Sign out** removes the saved session and requests server logout. Local history, settings and the PC library remain on the device.
 
 ## On your phone
+
+**Friends** shows the PC friends sidebar. Use **Feed**, **Search**, and **Notification** for the corresponding PC views. **More** opens the other available views, including friend locations, instances, favorites, friend list and history, moderation, avatars, charts and settings. Tap your display name for your profile. Swipe wide tables and tab strips horizontally.
+
+Choose **More → New Dashboard** to build a dashboard. Tap the pencil in its header to edit it again. Under **More → Settings → Interface**, select the PC theme, font and language.
+
+The PC button opens the encrypted library and pairing controls. With a matching pairing, the shared profile, world and avatar memo editors read and queue edits in that library. Without one, they use the phone's per-account SQLite database. Local history and settings stay in this app-private SQLite database. Pairing does not upload existing phone-only history or memos. Forgetting the PC library leaves the separate phone database intact.
+
+Features that require a running PC game, SteamVR, log capture, desktop files, external API hosts or file uploads are unavailable. Some PC controls inside shared dialogs may still appear. Live events require the app in the foreground. Use a current Android System WebView or iOS 16.4 or newer for the shared UI.
+
+### Native mode
+
+Choose **More → Native mode** to open the original phone screens, including calendar and group browsing. Use **Me → Use PC interface** to return. Native mode also opens if the shared interface fails to start.
 
 | Screen | Features |
 | --- | --- |
@@ -21,7 +33,16 @@ The [device flow](https://next.vrchat.community/reference/create-device-code) ke
 
 Swipe the category strip for more lists. **Filter loaded records** searches the current pages locally. **Load more** requests another page. VRChat controls which information and actions are available to each user. Some favorite friends may appear as IDs until their names have been loaded.
 
-The live feed keeps up to 200 events in memory. It disconnects when the app is stopped or backgrounded. There are no background push alerts. PC log monitoring, desktop overlays, game launching, local file integrations, bulk operations and advanced group administration remain desktop features. A VRChat invitation does not launch a VR session on the phone.
+The native live feed keeps up to 200 events in memory. There are no background push alerts.
+
+## Build the shared UI first
+
+Use Node.js 24.15 and run the following in the repository root before building with Rider or dotnet. Repeat the second command after changing Vue sources. Vite writes only to the ignored `Mobile/wwwroot` directory. The iPhone packaging script runs the second command itself.
+
+```sh
+npm ci --ignore-scripts
+npm run build:mobile
+```
 
 ## Build Android
 
@@ -41,6 +62,7 @@ Install the **-Signed.apk** in `bin/Debug/net10.0-android/` on a test device. Th
 On a Mac with Xcode 26.5 selected, install .NET SDK 10.0.109 and run these commands from the repository root.
 
 ```sh
+npm ci --ignore-scripts
 cd Mobile
 dotnet workload install maui-ios --version 10.0.109.1
 bash build-ipa.sh

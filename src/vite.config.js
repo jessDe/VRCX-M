@@ -96,7 +96,7 @@ function getAssetFilename({ name }) {
 export default defineConfig(({ mode }) => {
     const { SENTRY_AUTH_TOKEN: sentryAuthToken } = loadEnv(mode, process.cwd(), '');
 
-    const buildAndUploadSourceMaps = !!sentryAuthToken;
+    const buildAndUploadSourceMaps = mode !== 'mobile' && !!sentryAuthToken;
 
     const version = fs.readFileSync(new URL('../Version', import.meta.url), 'utf-8').trim();
 

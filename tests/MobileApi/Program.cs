@@ -1,6 +1,7 @@
 using VRCX.Mobile.VRChat;
 using VRCX.Sync;
 using VRCX.Mobile;
+using System.Text.Json.Nodes;
 
 static void Check(bool success, string name)
 {
@@ -18,6 +19,30 @@ var saved = api.Session;
 using var restored = new Api(new Fixture());
 await restored.Restore(saved, default);
 Check(restored.UserId == api.UserId, "session restore without login");
+const string root = "https://api.vrchat.cloud/api/1/";
+Task<JsonObject> Request(string url) => RendererApi.Request(api, new() { ["url"] = url, ["method"] = "GET" }, default);
+var result = await Request(root + "auth/user/friends?n=50");
+Check(result["Item1"]!.GetValue<int>() == 200 && result.Text("Item2").Contains("Alex") &&
+    !result.ToJsonString().Contains(saved), "Vue request uses native session without returning credentials");
+Check((await Request(root + "instances/wrld_demo:12345")).Text("Item2").Contains("Cloud Forest"),
+    "desktop world and instance paths");
+Check((await Request(root + "auth/permissions")).Text("Item1") == "200", "account permissions");
+var before = fixture.Calls;
+foreach (var url in new[] { "https://invalid.example", root + "auth", root + "auth/device/status", root + "users/../auth",
+    root + "users/%2e%2e/auth", root + "//invalid.example", root + "logout" })
+    Check((await Request(url))["Item1"]!.GetValue<int>() == 403 && fixture.Calls == before, "reject renderer URL " + url);
+
+using (var db = new ClientDatabase(":memory:"))
+{
+    await db.Execute("ExecuteNonQuery", "CREATE TABLE configs (id INTEGER PRIMARY KEY, key TEXT, value TEXT)", null, default);
+    var parameters = JsonNode.Parse("""{"@key":"a'b","@value":"☃"}""")!.AsObject();
+    var id = await db.Execute("ExecuteInsert", "INSERT INTO configs(key,value) VALUES (@key,@value)", parameters, default);
+    var data = await db.Execute("Execute", "SELECT id, key, value, NULL FROM configs", null, default);
+    Check(id.GetValue<long>() == 1 && data[0]![1]!.ToString() == "a'b" && data[0]![2]!.ToString() == "☃"
+        && data[0]![3] == null, "desktop SQLite positional results and named parameters");
+    try { await db.Execute("Execute", "ATTACH DATABASE ':memory:' AS other", null, default); throw new Exception(); }
+    catch (InvalidDataException) { Check(true, "reject external SQLite databases"); }
+}
 var friends = Section.For(0, api.UserId)[0];
 var person = friends.Parse(await api.Send(friends.Query("", 0))).Single();
 Check(person.Title == "Alex" && person.Detail.Contains("Exploring"), "online friends and status");
@@ -64,6 +89,15 @@ try
     Check(untouched.Library.Pending.Count == 1, "skip auto-sync on mismatched account before reading connection info");
     await loaded.SaveEdit(new("World", "wrld_demo", "", ""));
     Check((await PhoneStore.Load()).Library.Pending.Count == 0, "discard pending change");
+    var queued = await PhoneStore.QueueMemo("usr_demo", "World", "wrld_demo", "", "From Vue", default);
+    Check(queued == 1 && (await PhoneStore.Load()).Library.Pending.Single().Text == "From Vue",
+        "shared editor writes to encrypted pending queue");
+    try { await PhoneStore.QueueMemo("usr_demo", "World", "wrld_demo", "", "Stale", default); throw new Exception(); }
+    catch (InvalidDataException) { Check(true, "reject stale memo editor"); }
+    try { await PhoneStore.QueueMemo("usr_other", "World", "wrld_demo", "From Vue", "", default); throw new Exception(); }
+    catch (InvalidDataException) { Check(true, "reject memo edit across accounts"); }
+    Check(await PhoneStore.QueueMemo("usr_demo", "World", "wrld_demo", "From Vue", "", default) == 0,
+        "clearing an unsynced memo removes it from the queue");
     await PhoneStore.Forget();
     Check(!File.Exists(file) && (await PhoneStore.Load()).Code == "", "forget only PC library");
 }

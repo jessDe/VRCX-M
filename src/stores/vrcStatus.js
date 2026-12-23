@@ -42,6 +42,7 @@ export const useVrcStatusStore = defineStore('VrcStatus', () => {
      * @returns {Promise<void>}
      */
     async function getVrcStatus() {
+        if (window.vrcxMobile) return;
         const response = await webApiService.execute({
             url: `${vrcStatusApiUrl}/status.json`,
             method: 'GET',

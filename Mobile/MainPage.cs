@@ -56,6 +56,8 @@ internal sealed partial class MainPage : ContentPage
             }
             catch (Exception) when (!ct.IsCancellationRequested) { tabs[4].Text = "PC !"; }
             catch (Exception) { return; }
+            Emit("sync", tabs[4].Text?[2..]);
+            Emit("library", null);
             try { await Task.Delay(TimeSpan.FromMinutes(2), ct); }
             catch (OperationCanceledException) { return; }
         }
@@ -92,10 +94,16 @@ internal sealed partial class MainPage : ContentPage
     private void Welcome(string feedback = "", bool retry = false)
     {
         login?.Cancel();
-        var body = new VerticalStackLayout { Padding = new Thickness(24, 42), Spacing = 18 };
-        body.Add(Theme.Text("VRCX   /   MOBILE", 15, Theme.Mint, true));
-        body.Add(Theme.Text("Stay close to your friends", 33, bold: true));
-        body.Add(Theme.Text("See who’s online, explore worlds and manage your VRChat account from your phone.", 16, Theme.Muted));
+        var body = new VerticalStackLayout { Padding = new Thickness(24, 42), Spacing = 16,
+            MaximumWidthRequest = 460, HorizontalOptions = LayoutOptions.Center };
+        body.Add(new Image
+        {
+            Source = ImageSource.FromStream(_ => FileSystem.OpenAppPackageFileAsync("vrcx.png")),
+            HeightRequest = 64, WidthRequest = 64, HorizontalOptions = LayoutOptions.Center
+        });
+        var title = Theme.Text("Welcome to VRCX", 23, bold: true);
+        title.HorizontalTextAlignment = TextAlignment.Center;
+        body.Add(title);
         var device = Theme.Action("Sign in with VRChat", true);
         var library = Theme.Action("Open PC library");
         var message = Theme.Text(feedback, 14, Theme.Amber);
@@ -108,7 +116,7 @@ internal sealed partial class MainPage : ContentPage
         body.Add(device);
         body.Add(Theme.Text("Approve this device on vrchat.com in your browser. Your password stays with VRChat.", 14, Theme.Muted));
         body.Add(message);
-        body.Add(Theme.Text("DATABASE SYNC", 13, Theme.Mint, true));
+        body.Add(Theme.Text("Database sync", 16, Theme.Ink, true));
         body.Add(library);
         body.Add(Theme.Text("Pair with a PC or browse your saved library offline. Signing out leaves this separate local library on the phone.", 14, Theme.Muted));
         library.Clicked += async (_, _) => await Navigation.PushAsync(new HomePage());
@@ -184,9 +192,8 @@ internal sealed partial class MainPage : ContentPage
         connection.Text = "○ Connecting";
         feed.Clear();
         known.Clear();
-        BuildHub();
+        ShowSharedClient(api);
         Resume();
-        await SelectTab(0);
     }
 
     private async Task Logout(bool expired = false)
@@ -194,6 +201,7 @@ internal sealed partial class MainPage : ContentPage
         if (active is not { } api) return;
         if (!expired && !await DisplayAlertAsync("Sign out?", "Your PC library and unsent local memos stay on this phone.", "Sign out", "Cancel")) return;
         active = null;
+        CloseSharedClient();
         autoSync?.Cancel();
         pipeline?.Cancel();
         loading?.Cancel();
@@ -240,8 +248,14 @@ internal sealed partial class MainPage : ContentPage
                 if (!ct.IsCancellationRequested) Receive(item);
             }), online => Dispatcher.Dispatch(() =>
             {
-                if (!ct.IsCancellationRequested) connection.Text = online ? "● Live" : "○ Reconnecting";
-            }), ct);
+                if (ct.IsCancellationRequested) return;
+                connected = online;
+                connection.Text = online ? "● Live" : "○ Reconnecting";
+                Emit("connection", online);
+            }), ct, raw => Dispatcher.Dispatch(() =>
+            {
+                if (!ct.IsCancellationRequested) Emit("pipeline", raw);
+            }));
         }
         catch (OperationCanceledException) { }
     }

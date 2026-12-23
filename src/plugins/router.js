@@ -155,6 +155,9 @@ export const router = createRouter({
 });
 
 export function initRouter(app) {
+    if (window.vrcxMobile) {
+        router.addRoute({ ...routes[0], component: window.vrcxMobile.login });
+    }
     app.use(router);
 }
 

@@ -148,6 +148,7 @@ export function createOverlayDispatch({
      * @param {string} image
      */
     function desktopNotification(displayName, message, image) {
+        if (window.vrcxMobile) return;
         if (WINDOWS) {
             AppApi.DesktopNotification(displayName, message, image);
         } else {

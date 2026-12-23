@@ -75,8 +75,17 @@ internal sealed partial class MainPage
         {
             if (active == null) return;
             var action = await DisplayActionSheetAsync(active.Me.Text("displayName"), "Cancel", "Sign out",
-                "My profile", "VRChat status", "PC library");
+                "My profile", "VRChat status", "PC library", "Use PC interface");
             if (active == null) return;
+            if (action == "Use PC interface")
+            {
+                loading?.Cancel();
+                try { await active.RefreshMe(); }
+                catch (ApiError ex) when (ex.Status == 401) { await Logout(true); return; }
+                catch (Exception ex) { summary.Text = Explain(ex); return; }
+                if (active != null) ShowSharedClient(active);
+                return;
+            }
             if (action == "My profile") await Open(Row.From(Kind.Person, active.Me));
             if (action == "Sign out") await Logout();
             if (action == "PC library") await SelectTab(4);

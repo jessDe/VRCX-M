@@ -11,6 +11,7 @@ fi
 xcodebuild -version
 xcrun --sdk iphoneos --show-sdk-version
 dotnet --version
+(cd .. && npm run build:mobile)
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 ipa="$work/VRCX-Mobile.ipa"
@@ -26,6 +27,8 @@ ditto -x -k "$ipa" "$work/unpacked"
 apps=("$work"/unpacked/Payload/*.app)
 [[ ${#apps[@]} == 1 && -d "${apps[0]}" ]] || { echo "Expected one app in Payload." >&2; exit 1; }
 app="${apps[0]}"
+test -s "$app/wwwroot/mobile.html" || { echo "Missing shared UI in iPhone bundle." >&2; exit 1; }
+test -s "$app/vrcx.png" || { echo "Missing sign-in logo in iPhone bundle." >&2; exit 1; }
 plist="$app/Info.plist"
 [[ "$(plutil -extract CFBundleIdentifier raw "$plist")" == app.vrcx.mobile ]]
 [[ "$(plutil -extract CFBundleSupportedPlatforms.0 raw "$plist")" == iPhoneOS ]]

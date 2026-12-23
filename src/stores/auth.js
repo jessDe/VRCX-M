@@ -462,6 +462,7 @@ export const useAuthStore = defineStore('Auth', () => {
     }
 
     function logout() {
+        if (window.vrcxMobile) return window.vrcxMobile.call('logout');
         modalStore
             .confirm({
                 description: t('confirm.logout'),

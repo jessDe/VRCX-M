@@ -50,6 +50,12 @@ export const useVRCXUpdaterStore = defineStore('VRCXUpdater', () => {
     const updateToastRelease = ref('');
 
     async function initVRCXUpdaterSettings() {
+        if (window.vrcxMobile) {
+            noUpdater.value = true;
+            autoUpdateVRCX.value = 'Off';
+            appVersion.value = VERSION;
+            return;
+        }
         if (LINUX) {
             arch.value = await window.electron.getArch();
             noUpdater.value = await window.electron.getNoUpdater();

@@ -264,7 +264,7 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
         freeStoreItemNotifications.value = freeStoreItemNotificationsConfig;
         sharedFeedFilters.value = JSON.parse(sharedFeedFiltersConfig);
         notificationTTSVoice.value = Number(notificationTTSVoiceConfig);
-        TTSvoices.value = speechSynthesis.getVoices();
+        TTSvoices.value = window.speechSynthesis?.getVoices() ?? [];
         notificationPosition.value = notificationPositionConfig;
         notificationTimeout.value = Number(notificationTimeoutConfig);
 
@@ -561,6 +561,7 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
     }
 
     function updateTTSVoices() {
+        if (!window.speechSynthesis) return;
         TTSvoices.value = speechSynthesis.getVoices();
         if (LINUX) {
             const voices = speechSynthesis.getVoices();
@@ -575,6 +576,7 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
         }
     }
     async function saveNotificationTTS(value) {
+        if (!window.speechSynthesis) return;
         speechSynthesis.cancel();
         if ((await configRepository.getString('VRCX_notificationTTS')) === 'Never' && value !== 'Never') {
             speak('Notification text-to-speech enabled');
@@ -583,11 +585,13 @@ export const useNotificationsSettingsStore = defineStore('NotificationsSettings'
     }
 
     function testNotificationTTS() {
+        if (!window.speechSynthesis) return;
         speechSynthesis.cancel();
         speak(notificationTTSTest.value);
     }
 
     function speak(text) {
+        if (!window.speechSynthesis) return;
         const tts = new SpeechSynthesisUtterance();
         const voices = speechSynthesis.getVoices();
         if (voices.length === 0) {
