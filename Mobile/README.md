@@ -1,6 +1,27 @@
 # VRCX Mobile
 
-This branch adds a .NET 10 MAUI companion. Open **Mobile/VRCX.Mobile.csproj** in your IDE. The original desktop files remain in the checkout for reference. Build the desktop app from the **PC** branch.
+VRCX Mobile is an unofficial .NET 10 MAUI client. Open **Mobile/VRCX.Mobile.csproj** in your IDE. Use it independently with VRChat or connect a local library from the **PC** branch. The desktop source in this checkout is retained for reference.
+
+## Sign in
+
+Choose **Sign in with VRChat** and then **Open vrchat.com**. In the browser, sign into VRChat, complete any verification and approve only if the device code matches. Return to VRCX. If the browser does not open, enter the displayed code at [VRChat device approval](https://vrchat.com/home/device). Never share a sign-in code.
+
+The [device flow](https://next.vrchat.community/reference/create-device-code) keeps your password in VRChat's browser flow. VRCX stores a session cookie using platform secure storage. **Me → Sign out** removes the saved session and requests server logout. It leaves local status presets and the PC library in place. PC pairing uses a separate code. Neither code goes to the other service.
+
+## On your phone
+
+| Screen | Features |
+| --- | --- |
+| Friends | Online and offline pages, foreground activity feed, notes and moderation. Open a profile to manage friendship, send an invitation or request, see mutuals, mute or block. |
+| Explore | Search users, worlds and groups. Browse trending worlds, new releases and calendar events. Paste a user, world, avatar or group ID in the search bar and press Search. |
+| Saved | VRChat favorites, memberships, group instances, followed events and your own avatars and worlds. Open a record for favorite groups, avatar selection, group posts, event follows or instance creation. |
+| Inbox | Friend requests, invitations, sent notifications, group updates and available responses. |
+| Me | View your profile, change status, save up to 12 status presets per account, edit your bio, open the VRChat status page or sign out. |
+| PC | Pair, sync and browse the encrypted offline library. **PC •** means edits remain queued. **PC !** means automatic sync failed. Open the library for details. |
+
+Swipe the category strip for more lists. **Filter loaded records** searches the current pages locally. **Load more** requests another page. VRChat controls which information and actions are available to each user. Some favorite friends may appear as IDs until their names have been loaded.
+
+The live feed keeps up to 200 events in memory. It disconnects when the app is stopped or backgrounded. There are no background push alerts. PC log monitoring, desktop overlays, game launching, local file integrations, bulk operations and advanced group administration remain desktop features. A VRChat invitation does not launch a VR session on the phone.
 
 ## Build Android
 
@@ -30,12 +51,18 @@ dotnet publish VRCX.Mobile.csproj -f net10.0-ios -c Release -p:TargetFrameworks=
 
 Allow local network access when prompted. A Windows-only iOS compilation checks managed code but cannot produce the signed app.
 
-## Connect
+## Optional PC sync
+
+Open **PC** while signed in, or **Open PC library** from the welcome screen without signing in. The signed-in app checks the VRChat user ID before using the paired library. The signed-out library remains accessible to anyone who can unlock this device.
 
 1. On a trusted Wi-Fi network, open the PC branch of VRCX and sign in. In **Settings → Integrations → Mobile sync**, choose the PC's private IPv4 address and click **Start sync**. Permit TCP 47853 on that private network if necessary.
 2. Use a QR text reader to copy the code from the PC, or transfer the entire text privately. Paste it in VRCX Mobile and tap **Connect and sync**. Keep the code secret and clear the clipboard. It authenticates the session and pins its TLS certificate.
 3. Browse and search people, favorite groups, worlds, avatars, local memos and the most recent 200 visits and friend events. Scroll the filter bar sideways to see every category. Cached VRChat notes and activity are read-only. Local favorites, visits and memos are shared across accounts in the same PC database.
-4. Tap a person, world or avatar to edit a local memo. Saving queues it on the phone. Clear the text to delete it. Tap **Sync** to apply queued edits and refresh the library, or wait for the two-minute refresh while the library is open. The app also syncs at launch. The queue holds 50 edits of up to 4,096 characters each. Use **Pending** to resolve changes made on both devices.
+4. Tap a record in the library or **PC memo** on a live person, world or avatar. Clear the text to delete it. Saving queues the edit. The library syncs on opening and every two minutes while visible. Automatic sync also runs on the signed-in main screen for the matching account. Tap **Sync** for an immediate exchange. The queue holds 50 edits of up to 4,096 characters each. Use **Pending** to resolve changes made on both devices.
 5. Stopping sync, signing out or restarting the desktop revokes the code. Tap **PC** and paste the new one. Pending edits for the same account are preserved and sent when you reconnect. Only connect to your own PC.
 
-The mobile library and pairing code are encrypted together with a device-protected key. The account must match before queued edits are sent. **PC → Forget PC and erase local data** removes the phone's copy, including unsent changes. Use this before switching accounts. No VRChat credentials are needed on the phone.
+The mobile library and pairing code are encrypted together with a device-protected key. **PC → Forget PC and erase local data** removes the phone's copy, including unsent changes. Use this before switching the paired account. An **Edit VRChat note** action updates the online account. **PC memo** edits go only to the paired database. VRChat favorites and local PC favorites are separate.
+
+## Offline checks
+
+Run `dotnet run --project tests/MobileApi` from the repository root. This tests login, session restore and expiry, requests, data mapping, feed parsing, rate limiting, account checks and the encrypted library with an offline HTTP fixture and temporary storage. The production app does not include that fixture. The PC branch has a separate loopback integration test under `tests/MobileSync`.

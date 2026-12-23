@@ -10,9 +10,14 @@ public sealed class App : Application
     protected override Window CreateWindow(IActivationState? activationState)
     {
         UserAppTheme = AppTheme.Dark;
-        return new Window(new NavigationPage(new HomePage())
+        var main = new MainPage();
+        var window = new Window(new NavigationPage(main)
         {
             BarBackgroundColor = Theme.Base, BarTextColor = Theme.Ink
         });
+        window.Stopped += (_, _) => main.Pause();
+        window.Resumed += (_, _) => main.Resume();
+        window.Destroying += (_, _) => main.Pause();
+        return window;
     }
 }

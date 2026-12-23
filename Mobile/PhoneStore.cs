@@ -8,6 +8,19 @@ namespace VRCX.Mobile;
 internal record PhoneState(string Code, Library Library)
 {
     internal static PhoneState Empty => new("", Library.Empty);
+
+    internal async Task<PhoneState> SaveEdit(Edit edit, VRCX.Sync.Entry? item = null)
+    {
+        var pending = Library.Pending.Where(e => e.Kind != edit.Kind || e.Id != edit.Id).ToList();
+        if (edit.Original != edit.Text) pending.Add(edit);
+        if (pending.Count > Protocol.MaxEdits) throw new InvalidOperationException();
+        var data = Library.Data;
+        if (item != null && edit.Text.Length > 0 && !data.Entries.Any(e => e.Id == item.Id && e.Kind == item.Kind))
+            data = data with { Entries = [..data.Entries, item] };
+        var next = this with { Library = Library with { Pending = pending, Data = data } };
+        await PhoneStore.Save(next);
+        return next;
+    }
 }
 
 [JsonSerializable(typeof(PhoneState))]
@@ -15,11 +28,45 @@ internal partial class PhoneJson : JsonSerializerContext { }
 
 internal static class PhoneStore
 {
+    private static readonly SemaphoreSlim Gate = new(1, 1);
     private const string KeyName = "vrcx.sync.key.v1";
     private static string FileName => Path.Combine(FileSystem.AppDataDirectory, "library.v1");
     private static string Temp => FileName + ".tmp";
 
     public static async Task<PhoneState> Load()
+    {
+        await Gate.WaitAsync();
+        try { return await Read(); }
+        finally { Gate.Release(); }
+    }
+
+    // The automatic refresh only uses an existing pairing for the active account.
+    // Opening the library or editing a memo waits for the current exchange to finish.
+    internal static async Task<PhoneState> Synchronize(string? account, string? code, CancellationToken ct)
+    {
+        await Gate.WaitAsync(ct);
+        try
+        {
+            var state = await Read();
+            if (code == null)
+            {
+                if (state.Code.Length == 0 || state.Library.Data.Account != account ||
+                    DateTimeOffset.UtcNow - state.Library.Updated < TimeSpan.FromMinutes(1)) return state;
+                code = state.Code;
+            }
+            var pairing = Pairing.Parse(code);
+            if (account != null && account != pairing.Account)
+                throw new InvalidDataException("Pair the same account that is signed in on this phone.");
+            var result = await Task.Run(() => pairing.SyncAsync(state.Library, ct), ct);
+            ct.ThrowIfCancellationRequested();
+            var next = new PhoneState(code, result);
+            await Write(next);
+            return next;
+        }
+        finally { Gate.Release(); }
+    }
+
+    private static async Task<PhoneState> Read()
     {
         if (!File.Exists(FileName)) return PhoneState.Empty;
         var key = await SecureStorage.Default.GetAsync(KeyName) ?? throw new CryptographicException();
@@ -34,6 +81,13 @@ internal static class PhoneStore
     }
 
     public static async Task Save(PhoneState state)
+    {
+        await Gate.WaitAsync();
+        try { await Write(state); }
+        finally { Gate.Release(); }
+    }
+
+    private static async Task Write(PhoneState state)
     {
         var key = await SecureStorage.Default.GetAsync(KeyName);
         if (key == null)
@@ -55,10 +109,15 @@ internal static class PhoneStore
         });
     }
 
-    public static void Forget()
+    public static async Task Forget()
     {
-        File.Delete(Temp);
-        File.Delete(FileName);
-        SecureStorage.Default.Remove(KeyName);
+        await Gate.WaitAsync();
+        try
+        {
+            File.Delete(Temp);
+            File.Delete(FileName);
+            SecureStorage.Default.Remove(KeyName);
+        }
+        finally { Gate.Release(); }
     }
 }

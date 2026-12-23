@@ -36,13 +36,17 @@ internal sealed class HomePage : ContentPage
     private bool loaded;
     private bool failedLoad;
     private IDispatcherTimer? timer;
+    private CancellationTokenSource? exchange;
 
-    internal HomePage()
+    private readonly string? account;
+
+    internal HomePage(string? account = null)
     {
-        NavigationPage.SetHasNavigationBar(this, false);
+        this.account = account;
+        Title = "PC library";
         BackgroundColor = Theme.Base;
         SafeAreaEdges = SafeAreaEdges.All;
-        library.Add(Theme.Line(Theme.Text("VRCX", 28, bold: true),
+        library.Add(Theme.Line(Theme.Text("Library", 24, bold: true),
             new HorizontalStackLayout { Spacing = 8, Children = { settings, sync } }));
         library.Add(status, 0, 1);
         library.Add(Theme.Card(search, 2), 0, 2);
@@ -79,6 +83,11 @@ internal sealed class HomePage : ContentPage
             catch { failedLoad = true; }
             finally { SetBusy(false); }
             loaded = true;
+            if (account != null && state.Code.Length > 0 && state.Library.Data.Account != account)
+            {
+                Content = Theme.Card(Theme.Text("The saved PC library belongs to another account. Sign out to open or forget it.", 16));
+                return;
+            }
             if (state.Code.Length == 0) ShowPairing();
             else { ShowLibrary(); await Sync(state.Code); }
         }
@@ -101,6 +110,7 @@ internal sealed class HomePage : ContentPage
     protected override void OnDisappearing()
     {
         timer?.Stop();
+        exchange?.Cancel();
         base.OnDisappearing();
     }
 
@@ -180,12 +190,7 @@ internal sealed class HomePage : ContentPage
 
     private async Task SaveEdit(Edit edit)
     {
-        var pending = state.Library.Pending.Where(e => e.Kind != edit.Kind || e.Id != edit.Id).ToList();
-        if (edit.Original != edit.Text) pending.Add(edit);
-        if (pending.Count > Protocol.MaxEdits) throw new InvalidOperationException();
-        var next = state with { Library = state.Library with { Pending = pending } };
-        await PhoneStore.Save(next);
-        state = next;
+        state = await state.SaveEdit(edit);
         ShowLibrary();
     }
 
@@ -205,11 +210,9 @@ internal sealed class HomePage : ContentPage
         message.TextColor = Theme.Muted;
         try
         {
-            var pairing = Pairing.Parse(code);
-            var result = await Task.Run(() => pairing.SyncAsync(state.Library));
-            var next = new PhoneState(code, result);
-            await PhoneStore.Save(next);
-            state = next;
+            exchange = new();
+            state = await PhoneStore.Synchronize(account, code, exchange.Token);
+            var result = state.Library;
             ShowLibrary();
             if (result.Pending.Count > 0)
             {
@@ -272,7 +275,7 @@ internal sealed class HomePage : ContentPage
             if (!await DisplayAlertAsync("Forget PC?", "This permanently erases the phone’s copy and any unsent memos.", "Erase", "Cancel")) return;
             try
             {
-                PhoneStore.Forget();
+                await PhoneStore.Forget();
                 state = PhoneState.Empty;
                 selected = "People";
                 search.Text = "";

@@ -1,0 +1,248 @@
+using VRCX.Mobile.VRChat;
+
+namespace VRCX.Mobile;
+
+internal sealed partial class MainPage : ContentPage
+{
+    private const string SessionKey = "vrcx.vrchat.auth";
+    private Api? active;
+    private CancellationTokenSource? login;
+    private CancellationTokenSource? pipeline;
+    private CancellationTokenSource? autoSync;
+    private bool foreground = true;
+    private bool started;
+
+    internal MainPage()
+    {
+        NavigationPage.SetHasNavigationBar(this, false);
+        BackgroundColor = Theme.Base;
+        SafeAreaEdges = SafeAreaEdges.All;
+        Content = Theme.Text("Opening VRCX…", 18, Theme.Mint);
+    }
+
+    protected override async void OnAppearing()
+    {
+        base.OnAppearing();
+        if (started) { StartAutoSync(); return; }
+        started = true;
+        await Restore();
+    }
+
+    protected override void OnDisappearing()
+    {
+        autoSync?.Cancel();
+        base.OnDisappearing();
+    }
+
+    private void StartAutoSync()
+    {
+        autoSync?.Cancel();
+        if (!foreground || active == null || Navigation.NavigationStack.LastOrDefault() != this) return;
+        autoSync = new();
+        _ = RefreshLibrary(active.UserId, autoSync.Token);
+    }
+
+    private async Task RefreshLibrary(string user, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                var state = await PhoneStore.Synchronize(user, null, ct);
+                if (ct.IsCancellationRequested) return;
+                tabs[4].Text = state.Library.Data.Account == user && state.Library.Pending.Count > 0 ? "PC •" : "PC";
+                foreach (var item in state.Library.Data.Entries)
+                    if (state.Library.Data.Account == user && item.Kind == "Friend") known.TryAdd(item.Id, item.Name);
+            }
+            catch (Exception) when (!ct.IsCancellationRequested) { tabs[4].Text = "PC !"; }
+            catch (Exception) { return; }
+            try { await Task.Delay(TimeSpan.FromMinutes(2), ct); }
+            catch (OperationCanceledException) { return; }
+        }
+    }
+
+    internal static string Explain(Exception ex) => ex switch
+    {
+        ApiError or InvalidDataException => ex.Message,
+        OperationCanceledException => "The request timed out. Try again.",
+        HttpRequestException => "Couldn’t reach VRChat. Check your connection and try again.",
+        _ => "Couldn’t complete this action. Please try again."
+    };
+
+    private async Task Restore()
+    {
+        var cts = login = new();
+        var api = new Api();
+        try
+        {
+            var token = await SecureStorage.Default.GetAsync(SessionKey);
+            if (string.IsNullOrEmpty(token)) { Welcome(); return; }
+            await api.Restore(token, cts.Token);
+            await Enter(api, cts.Token);
+        }
+        catch (Exception ex) when (!cts.IsCancellationRequested)
+        {
+            if (ex is ApiError { Status: 401 }) SecureStorage.Default.Remove(SessionKey);
+            Welcome(Explain(ex), ex is not ApiError { Status: 401 });
+        }
+        catch (OperationCanceledException) { }
+        finally { if (active != api) api.Dispose(); }
+    }
+
+    private void Welcome(string feedback = "", bool retry = false)
+    {
+        login?.Cancel();
+        var body = new VerticalStackLayout { Padding = new Thickness(24, 42), Spacing = 18 };
+        body.Add(Theme.Text("VRCX   /   MOBILE", 15, Theme.Mint, true));
+        body.Add(Theme.Text("Stay close to your friends", 33, bold: true));
+        body.Add(Theme.Text("See who’s online, explore worlds and manage your VRChat account from your phone.", 16, Theme.Muted));
+        var device = Theme.Action("Sign in with VRChat", true);
+        var library = Theme.Action("Open PC library");
+        var message = Theme.Text(feedback, 14, Theme.Amber);
+        if (retry)
+        {
+            var resume = Theme.Action("Retry saved session");
+            resume.Clicked += async (_, _) => { body.IsEnabled = false; await Restore(); };
+            body.Add(resume);
+        }
+        body.Add(device);
+        body.Add(Theme.Text("Approve this device on vrchat.com in your browser. Your password stays with VRChat.", 14, Theme.Muted));
+        body.Add(message);
+        body.Add(Theme.Text("DATABASE SYNC", 13, Theme.Mint, true));
+        body.Add(library);
+        body.Add(Theme.Text("Pair with a PC or browse your saved library offline. Signing out leaves this separate local library on the phone.", 14, Theme.Muted));
+        library.Clicked += async (_, _) => await Navigation.PushAsync(new HomePage());
+        device.Clicked += async (_, _) =>
+        {
+            device.IsEnabled = library.IsEnabled = false;
+            body.IsEnabled = false;
+            message.Text = "Requesting a device code…";
+            await SignIn();
+        };
+        Content = new ScrollView { Content = body };
+    }
+
+    private async Task SignIn()
+    {
+        var cts = login = new();
+        var ct = cts.Token;
+        var api = new Api();
+        try
+        {
+            var device = await api.StartLogin(ct);
+            var body = new VerticalStackLayout { Padding = new Thickness(24, 42), Spacing = 18 };
+            body.Add(Theme.Text("SIGN IN   /   VRCHAT", 14, Theme.Mint, true));
+            body.Add(Theme.Text("Confirm your device", 30, bold: true));
+            body.Add(Theme.Text("Open VRChat, check that the code matches, and approve. Return here when you’re done."));
+            body.Add(Theme.Card(Theme.Text(device.Code, 32, Theme.Mint, true)));
+            var launch = Theme.Action("Open vrchat.com", true);
+            var cancel = Theme.Action("Cancel");
+            var status = Theme.Text("Waiting for approval…", 14, Theme.Muted);
+            launch.Clicked += async (_, _) =>
+            {
+                try { await Browser.Default.OpenAsync(device.Link, BrowserLaunchMode.External); }
+                catch { status.Text = "Visit vrchat.com/home/device and enter the code above."; }
+            };
+            cancel.Clicked += (_, _) => Welcome();
+            body.Add(launch);
+            body.Add(status);
+            body.Add(cancel);
+            Content = new ScrollView { Content = body };
+            var interval = device.Interval;
+            while (DateTimeOffset.UtcNow < device.Expires)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(interval), ct);
+                if (!foreground || DateTimeOffset.UtcNow >= device.Expires) continue;
+                try
+                {
+                    if (!await api.CheckLogin(device, ct)) continue;
+                    ct.ThrowIfCancellationRequested();
+                    cancel.IsEnabled = launch.IsEnabled = false;
+                    await Enter(api, ct);
+                    return;
+                }
+                catch (ApiError ex) when (ex.Status == 429) { interval += 5; }
+                catch (HttpRequestException) { status.Text = "Reconnecting to VRChat…"; }
+            }
+            Welcome("The code expired. Start a new sign-in.");
+        }
+        catch (Exception ex) { if (!ct.IsCancellationRequested) Welcome(Explain(ex)); }
+        finally { if (active != api) api.Dispose(); }
+    }
+
+    private async Task Enter(Api api, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        try { await SecureStorage.Default.SetAsync(SessionKey, api.Session); }
+        catch
+        {
+            await DisplayAlertAsync("Temporary sign-in", "Secure storage is unavailable. You’ll need to sign in again next time.", "OK");
+        }
+        active = api;
+        tabs[3].Text = "Inbox";
+        tabs[4].Text = "PC";
+        connection.Text = "○ Connecting";
+        feed.Clear();
+        known.Clear();
+        BuildHub();
+        Resume();
+        await SelectTab(0);
+    }
+
+    private async Task Logout(bool expired = false)
+    {
+        if (active is not { } api) return;
+        if (!expired && !await DisplayAlertAsync("Sign out?", "Your PC library and unsent local memos stay on this phone.", "Sign out", "Cancel")) return;
+        active = null;
+        autoSync?.Cancel();
+        pipeline?.Cancel();
+        loading?.Cancel();
+        SecureStorage.Default.Remove(SessionKey);
+        feed.Clear();
+        known.Clear();
+        rows.Clear();
+        list.ItemsSource = null;
+        Content = Theme.Text("Signing out…", 16, Theme.Mint);
+        await Navigation.PopToRootAsync(false);
+        var message = expired ? "Session expired. Please sign in again." : "";
+        if (!expired)
+        {
+            try { await api.Send("logout", "PUT"); }
+            catch { message = "Signed out on this phone. VRChat could not confirm session revocation."; }
+        }
+        api.Dispose();
+        Welcome(message);
+    }
+
+    internal void Pause()
+    {
+        foreground = false;
+        autoSync?.Cancel();
+        pipeline?.Cancel();
+    }
+
+    internal void Resume()
+    {
+        foreground = true;
+        if (active is not { } api) return;
+        StartAutoSync();
+        pipeline?.Cancel();
+        var ct = (pipeline = new()).Token;
+        _ = RunFeed(api, ct);
+    }
+
+    private async Task RunFeed(Api api, CancellationToken ct)
+    {
+        try
+        {
+            await Pipeline.Listen(api, item => Dispatcher.Dispatch(() =>
+            {
+                if (!ct.IsCancellationRequested) Receive(item);
+            }), online => Dispatcher.Dispatch(() =>
+            {
+                if (!ct.IsCancellationRequested) connection.Text = online ? "● Live" : "○ Reconnecting";
+            }), ct);
+        }
+        catch (OperationCanceledException) { }
+    }
+}
