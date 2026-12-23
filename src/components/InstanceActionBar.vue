@@ -249,7 +249,7 @@
     });
 
     function confirmLaunch() {
-        launchStore.showLaunchDialog(props.location);
+        launchStore.showLaunchDialog(props.location, props.shortname);
     }
 
     function confirmInvite() {

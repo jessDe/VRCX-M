@@ -16,7 +16,24 @@ Choose **More → New Dashboard** to build a dashboard. Tap the pencil in its he
 
 The PC button opens the encrypted library and pairing controls. With a matching pairing, the shared profile, world and avatar memo editors read and queue edits in that library. Without one, they use the phone's per-account SQLite database. Local history and settings stay in this app-private SQLite database. Pairing does not upload existing phone-only history or memos. Forgetting the PC library leaves the separate phone database intact.
 
-Features that require a running PC game, SteamVR, log capture, desktop files, external API hosts or file uploads are unavailable. Some PC controls inside shared dialogs may still appear. Live events require the app in the foreground. Use a current Android System WebView or iOS 16.4 or newer for the shared UI.
+Features that require a running PC game, SteamVR, desktop files, external API hosts or file uploads are unavailable. Some PC controls inside shared dialogs may still appear. Live events require the app in the foreground. Use a current Android System WebView or iOS 16.4 or newer for the shared UI.
+
+### Launch VRChat
+
+Use **More → Launch VRChat**, the launch action in a world's menu or an instance's launch button. Android tries the installed VRChat app. iOS tries the VRChat URL scheme for the app and worlds. If the phone cannot handle a world link, VRCX opens VRChat's launch page. Direct joining depends on the VRChat app and your access to the instance.
+
+For an instance, you can choose **Send myself an invite and open VRChat** and accept the invitation in the game. VRCX only sends an invite when you select this option. On iOS, use this option or the official launch page. VRCX keeps private instance links out of unverified iOS URL schemes.
+
+### Game Log
+
+First enable full logging in VRChat under **Quick Menu → Settings → Debug**. See [VRChat's mobile output log instructions](https://help.vrchat.com/hc/en-us/articles/19651108531859-VRChat-Mobile-How-do-I-access-my-Output-Logs).
+
+- **iOS** — Look under **Files → On My iPhone → VRChat**. Select the folder containing the logs if Files allows it, or pick an individual log.
+- **Android** — Use **Main Menu → Settings → Debug → Share Log File** and save a copy in a dedicated folder such as Downloads/VRChat. Export again after playing. VRCX can only see the copies you share.
+
+In **More → Game Log**, use **Import log** for one .txt or .log file (extract archives first) or **Watch folder** for recurring checks. Watching checks the newest eight matching files directly in the folder every 30 seconds in the foreground and on return. It looks for output_log* and VRChat* text or log files and Player.log. The limit per file is 64 MB and 50,000 events. Watching ends when you stop it, switch to native mode, sign out or restart the app.
+
+The importer reads VRChat room visits, player arrivals and departures using the phone's local time zone. Durations depend on the closing events in the log. Repeated imports skip duplicates. History stays in the current account's local Game Log, separate from PC library sync. Stopping a watch leaves imported history intact.
 
 ### Native mode
 

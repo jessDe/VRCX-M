@@ -225,6 +225,7 @@ internal sealed partial class MainPage : ContentPage
     internal void Pause()
     {
         foreground = false;
+        PauseMonitoring();
         autoSync?.Cancel();
         pipeline?.Cancel();
     }
@@ -232,6 +233,7 @@ internal sealed partial class MainPage : ContentPage
     internal void Resume()
     {
         foreground = true;
+        StartMonitoring();
         if (active is not { } api) return;
         StartAutoSync();
         pipeline?.Cancel();

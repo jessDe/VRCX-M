@@ -209,7 +209,7 @@ describe('InstanceActionBar.vue', () => {
         expect(wrapper.text()).toContain('dialog.user.info.self_invite_tooltip');
     });
 
-    it('launch button opens launch dialog with location', async () => {
+    it('launch button preserves the location and instance short name', async () => {
         const wrapper = mountBar({
             location: 'wrld_launch:222'
         });
@@ -218,7 +218,7 @@ describe('InstanceActionBar.vue', () => {
 
         await launchBtn.trigger('click');
 
-        expect(mocks.showLaunchDialog).toHaveBeenCalledWith('wrld_launch:222');
+        expect(mocks.showLaunchDialog).toHaveBeenCalledWith('wrld_launch:222', 'sn');
     });
 
     it('invite button sends self-invite when canOpenInstanceInGame is false', async () => {

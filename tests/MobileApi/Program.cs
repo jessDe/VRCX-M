@@ -32,8 +32,46 @@ foreach (var url in new[] { "https://invalid.example", root + "auth", root + "au
     root + "users/%2e%2e/auth", root + "//invalid.example", root + "logout" })
     Check((await Request(url))["Item1"]!.GetValue<int>() == 403 && fixture.Calls == before, "reject renderer URL " + url);
 
+const string world = "wrld_4432ea9b-729c-46e3-8eaf-846aa0a37fdd";
+const string location = world + ":12345~region(us)";
+const string player = "usr_032383a7-748c-4fb2-94e4-bcb928e5de6b";
+var target = GameTarget.Parse(location, "invite-code");
+Check(GameTarget.Parse(world).WebLink == "https://vrchat.com/home/launch?worldId=" + world &&
+    target.WebLink.Contains("&instanceId=12345~region%28us%29&shortName=invite-code") &&
+    Uri.UnescapeDataString(target.AppLink).Contains("&id=" + location), "VRChat launch links preserve instance and short name");
+foreach (var invalid in new[] { "https://other.example", world + ":", location + "?url=x", location + "/../config" })
+{
+    try { GameTarget.Parse(invalid); throw new Exception(); }
+    catch (InvalidDataException) { Check(true, "reject malformed game target"); }
+}
+OutputLog ParseLog(string input, bool watching = true)
+{
+    using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(input));
+    return OutputLog.Read(stream, watching, default);
+}
+var startLog = $"""
+    2025.10.12 19:45:00 Log        -  [Behaviour] Entering Room: VRChat Home
+    2025.10.12 19:45:01 Debug      -  [Behaviour] Joining {location}
+    2025.10.12 19:45:02 Log        -  [Behaviour] OnPlayerJoined Alex ({player})
+    2025.10.12 19:45:08 Log        -  [UdonBehaviour] OnPlayerJoined Ignore
+    2025.10.12 19:46:02 Log        -  [Behaviour] OnPlayerLeft Ale
+    """;
+var snapshot = ParseLog(startLog);
+var completed = ParseLog(startLog + $"x ({player})\n2025.10.12 19:47:01 Log - [Behaviour] OnLeftRoom", false);
+Check(snapshot.Players.Single().Id == player && snapshot.Visits.Single().Duration == 0,
+    "ignore partial writes and unrelated events");
+Check(completed.Players.Count == 2 && completed.Players.Last().Duration == 60000 &&
+    completed.Visits.Single().Duration == 120000, "session and player durations in milliseconds");
+
 using (var db = new ClientDatabase(":memory:"))
 {
+    await db.Execute("ExecuteNonQuery", "CREATE TABLE gamelog_location (id INTEGER PRIMARY KEY, created_at TEXT, location TEXT, world_id TEXT, world_name TEXT, time INTEGER, group_name TEXT, UNIQUE(created_at, location))", null, default);
+    await db.Execute("ExecuteNonQuery", "CREATE TABLE gamelog_join_leave (id INTEGER PRIMARY KEY, created_at TEXT, type TEXT, display_name TEXT, location TEXT, user_id TEXT, time INTEGER, UNIQUE(created_at, type, display_name))", null, default);
+    Check(await db.Import(snapshot, default) == 2 && await db.Import(completed, default) == 2 &&
+        await db.Import(completed, default) == 0 && await db.Import(snapshot, default) == 0,
+        "rescanning logs updates open visits only once");
+    var session = await db.Execute("Execute", "SELECT world_name,time,(SELECT count(*) FROM gamelog_join_leave) FROM gamelog_location", null, default);
+    Check(session.ToJsonString() == """[["VRChat Home",120000,2]]""", "Game Log stores one completed session and both player events");
     await db.Execute("ExecuteNonQuery", "CREATE TABLE configs (id INTEGER PRIMARY KEY, key TEXT, value TEXT)", null, default);
     var parameters = JsonNode.Parse("""{"@key":"a'b","@value":"☃"}""")!.AsObject();
     var id = await db.Execute("ExecuteInsert", "INSERT INTO configs(key,value) VALUES (@key,@value)", parameters, default);

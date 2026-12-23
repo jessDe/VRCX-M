@@ -18,6 +18,7 @@
                 <i class="ri-computer-line text-lg" /> PC{{ sync }}
             </Button>
         </header>
+        <GameLogControls v-show="panel === 'route' && route.name === 'game-log'" />
         <div class="min-h-0 flex-1 overflow-hidden">
             <Sidebar v-show="panel === 'friends'" />
             <main v-show="panel === 'route'" class="h-full" :data-view="route.name">
@@ -28,6 +29,9 @@
                 </RouterView>
             </main>
             <section v-if="panel === 'more'" class="grid max-h-full grid-cols-2 gap-2 overflow-auto p-3 sm:grid-cols-3">
+                <Button variant="outline" class="h-12 justify-start" @click="launch.showLaunchDialog('')">
+                    <i class="ri-play-line text-xl" /> Launch VRChat
+                </Button>
                 <Button
                     v-for="item in more"
                     :key="item.key"
@@ -76,14 +80,17 @@
     import { navDefinitions } from '@/shared/constants/ui';
     import { Button } from '@/components/ui/button';
     import { useUserStore } from '@/stores/user';
+    import { useLaunchStore } from '@/stores/launch';
     import { useDashboardStore } from '@/stores/dashboard';
     import { showUserDialog } from '@/coordinators/userCoordinator';
     import { wsState } from '@/services/websocket';
     import Sidebar from '@/views/Sidebar/Sidebar.vue';
+    import GameLogControls from './GameLogControls.vue';
     import './mobile.css';
 
     const { call } = window.vrcxMobile;
     const user = useUserStore();
+    const launch = useLaunchStore();
     const dashboards = useDashboardStore();
     dashboards.ensureLoaded();
     const router = useRouter();
@@ -100,7 +107,7 @@
         ...navDefinitions.filter(
             ({ routeName }) =>
                 routeName &&
-                !['game-log', 'player-list', 'tools', 'screenshot-metadata', 'gallery'].includes(routeName) &&
+                !['player-list', 'tools', 'screenshot-metadata', 'gallery'].includes(routeName) &&
                 !tabs.some((item) => item.key === routeName)
         ),
         { key: 'settings', routeName: 'settings', icon: 'ri-settings-line', labelKey: 'nav_tooltip.settings' }

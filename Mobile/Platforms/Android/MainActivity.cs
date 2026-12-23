@@ -8,7 +8,14 @@ namespace VRCX.Mobile;
     LaunchMode = LaunchMode.SingleTop, ConfigurationChanges = ConfigChanges.ScreenSize |
     ConfigChanges.Orientation | ConfigChanges.UiMode | ConfigChanges.ScreenLayout |
     ConfigChanges.SmallestScreenSize | ConfigChanges.Density)]
-public class MainActivity : MauiAppCompatActivity { }
+public class MainActivity : MauiAppCompatActivity
+{
+    protected override void OnActivityResult(int requestCode, Result resultCode, Android.Content.Intent? data)
+    {
+        base.OnActivityResult(requestCode, resultCode, data);
+        LogFolder.OnResult(requestCode, resultCode, data);
+    }
+}
 
 [Application]
 public class MainApplication(IntPtr handle, JniHandleOwnership ownership) : MauiApplication(handle, ownership)

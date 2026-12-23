@@ -15,6 +15,7 @@ internal sealed partial class DetailPage
         if (!ValidLocation(location)) return;
         var world = location.Split(':')[0];
         if (source.Kind != Kind.World) Link("View world", Kind.World, world);
+        Button("Launch VRChat", () => GameLauncher.Show(this, api, location, data.Text("shortName"), default));
         Button("Invite myself to this instance", () => Change("Send yourself an invite?", $"invite/myself/to/{location}"));
         Button("Copy instance link", async () =>
         {
@@ -31,6 +32,7 @@ internal sealed partial class DetailPage
         Note("Updated", LocalTime(data.First("updated_at", "updatedAt")));
         Link("Creator profile", Kind.Person, data.Text("authorId"));
         Favorites("world");
+        Button("Launch VRChat", () => GameLauncher.Show(this, api, ObjectId, "", default));
         Button("Create an instance", CreateInstance);
         if (data["instances"] is not JsonArray instances) return;
         foreach (var item in instances.OfType<JsonArray>().Where(a => a.Count >= 2).Take(20))

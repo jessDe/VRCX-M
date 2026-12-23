@@ -28,6 +28,18 @@ export const useLaunchStore = defineStore('Launch', () => {
         { flush: 'sync' }
     );
 
+    async function launchMobile(location = '', shortName = '') {
+        if (isOpeningInstance.value) return;
+        isOpeningInstance.value = true;
+        try {
+            await window.vrcxMobile.call('launch', location, shortName);
+        } catch (error) {
+            toast.error(error.message);
+        } finally {
+            isOpeningInstance.value = false;
+        }
+    }
+
     function showLaunchOptions() {
         isLaunchOptionsDialogVisible.value = true;
     }
@@ -38,6 +50,7 @@ export const useLaunchStore = defineStore('Launch', () => {
      * @returns {Promise<void>}
      */
     async function showLaunchDialog(tag, shortName = null) {
+        if (window.vrcxMobile) return launchMobile(tag, shortName);
         launchDialogData.value = {
             visible: true,
             // flag, use for trigger adjustDialogZ
@@ -86,6 +99,7 @@ export const useLaunchStore = defineStore('Launch', () => {
      * @returns {Promise<void>}
      */
     async function tryOpenInstanceInVrc(location, shortName) {
+        if (window.vrcxMobile) return launchMobile(location, shortName);
         if (isOpeningInstance.value) {
             return;
         }
@@ -127,6 +141,7 @@ export const useLaunchStore = defineStore('Launch', () => {
      * @returns {Promise<void>}
      */
     async function launchGame(location, shortName, desktopMode, previousArguments = '') {
+        if (window.vrcxMobile) return launchMobile(location, shortName);
         const launchUrl = await getLaunchUrl(location, shortName);
         const args = [launchUrl];
         const vrcLaunchPathOverride = await configRepository.getString('vrcLaunchPathOverride');

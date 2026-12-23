@@ -83,6 +83,9 @@
                                         </Button>
                                     </DropdownMenuTrigger>
                                     <DropdownMenuContent>
+                                        <DropdownMenuItem v-if="mobileLaunch" @click="mobileLaunch.showLaunchDialog(worldDialog.id)">
+                                            <i class="ri-play-line" /> Launch VRChat
+                                        </DropdownMenuItem>
                                         <DropdownMenuItem @click="worldDialogCommand('Refresh')">
                                             <RefreshCw class="size-4" />
                                             {{ t('dialog.world.actions.refresh') }}
@@ -402,6 +405,7 @@
 </template>
 
 <script setup>
+    import { useLaunchStore } from '@/stores/launch';
     import {
         Apple,
         Copy,
@@ -475,6 +479,7 @@
 
     const { currentUser, userDialog } = storeToRefs(useUserStore());
     const { worldDialog } = storeToRefs(useWorldStore());
+    const mobileLaunch = window.vrcxMobile ? useLaunchStore() : null;
     const { cachedWorlds } = useWorldStore();
     const { lastLocation } = storeToRefs(useLocationStore());
     const { canOpenInstanceInGame } = useInviteStore();

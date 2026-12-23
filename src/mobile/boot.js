@@ -6,10 +6,13 @@ let nonce;
 function call(method, ...args) {
     return new Promise((resolve, reject) => {
         const id = ++sequence;
-        const timer = setTimeout(() => {
-            pending.delete(id);
-            reject(new Error('Mobile request timed out'));
-        }, 60000);
+        const timer = setTimeout(
+            () => {
+                pending.delete(id);
+                reject(new Error('Mobile request timed out'));
+            },
+            ['launch', 'watchLogs', 'importLog'].includes(method) ? 600000 : 60000
+        );
         pending.set(id, { resolve, reject, timer });
         // SQLite named parameters must be present even when a VRChat field is missing.
         const payload = JSON.stringify({ nonce, id, method, args }, (_, value) => value ?? null);

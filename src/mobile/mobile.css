@@ -98,6 +98,10 @@ body .x-dialog > [data-slot='dialog-close'] {
 }
 
 @media (max-width: 760px) {
+    .phone [data-view='game-log'] .w-60 {
+        max-width: 38vw;
+    }
+
     /* Stack the summary rail and tabs in the shared user, world, group and avatar dialogs. */
     body .x-dialog > .flex-row:has(.w-77) {
         flex-direction: column;

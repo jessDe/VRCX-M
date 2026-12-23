@@ -34,6 +34,7 @@ internal sealed partial class MainPage
 
     private void CloseSharedClient()
     {
+        StopMonitoring();
         mounted = false;
         channel = "";
         lifetime?.Cancel();
@@ -113,6 +114,16 @@ internal sealed partial class MainPage
                     Emit("sync", tabs[4].Text?[2..]);
                     break;
                 case "me": reply["value"] = api.Me.DeepClone(); break;
+                case "importLog" or "watchLogs":
+                    await SelectLog(method == "watchLogs", db, ct);
+                    break;
+                case "stopLogs":
+                    StopMonitoring();
+                    LogStatus("Monitoring stopped");
+                    break;
+                case "launch":
+                    await GameLauncher.Show(this, api, args[0]?.ToString() ?? "", args[1]?.ToString() ?? "", ct);
+                    break;
                 case "colours":
                 {
                     // Same deterministic hue as AppApiCommon.GetColourFromUserID on PC.
