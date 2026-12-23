@@ -235,7 +235,7 @@ internal sealed class HomePage : ContentPage
                 FormatException => "Paste the complete VRCX pairing code.",
                 InvalidDataException => ex.Message,
                 System.Security.Cryptography.CryptographicException => "Could not access encrypted storage.",
-                _ => "Offline. Check Wi-Fi and PC sync, or replace the code. Your saved changes stay here."
+                _ => "Offline. Check your connection and PC or server, or replace the code. Your saved changes stay here."
             };
         }
         finally { SetBusy(false); }
@@ -247,7 +247,7 @@ internal sealed class HomePage : ContentPage
         var input = new Microsoft.Maui.Controls.Entry
         {
             Placeholder = "Paste pairing code", PlaceholderColor = Theme.Muted,
-            TextColor = Theme.Ink, IsPassword = true, MaxLength = 256,
+            TextColor = Theme.Ink, IsPassword = true, MaxLength = 512,
             IsSpellCheckEnabled = false, IsTextPredictionEnabled = false
         };
         var scan = Theme.Action("Scan PC or server QR", true);

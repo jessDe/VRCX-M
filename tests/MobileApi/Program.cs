@@ -114,10 +114,21 @@ catch (InvalidDataException) { Check(true, "PC library account isolation"); }
 
 var pairingCode = $"vrcx2|192.168.10.11|47853|{new string('B',64)}|{new string('A',64)}|usr_demo";
 var docker = Pairing.Parse(pairingCode.Replace("vrcx2", "vrcx3"));
+var tunnelCode = pairingCode.Replace("vrcx2|192.168.10.11|47853", "vrcx4|sync.example.com|443");
+var tunnel = Pairing.Parse(tunnelCode);
+Check(tunnel.IsServer && tunnel.SupportsMerge && tunnel.Address == "sync.example.com" &&
+    tunnel.Host == null && tunnel.Port == 443, "Docker WSS pairing");
+foreach (var bad in new[] { "https://sync.example.com", "127.0.0.1", "localhost", "a@b.com", "sync.example.com/path",
+    "sync.example.com:443", "bad..com", "-bad.com", "bad-.com", new string('a',64) + ".com", "sync.example.com?key" })
+{
+    try { Pairing.Parse(tunnelCode.Replace("sync.example.com",bad)); throw new Exception("Invalid domain accepted"); }
+    catch (FormatException) { }
+}
 Check(docker.IsServer && docker.SupportsMerge && !Pairing.Parse(pairingCode).IsServer, "route Docker QR to independent VRChat approval");
 Check(Pairing.Parse(pairingCode).SupportsMerge && !Pairing.Parse(pairingCode.Replace("vrcx2","vrcx1")).SupportsMerge,
     "QR pairing distinguishes library-only and two-way protocols");
 foreach (var bad in new[] { "https://vrchat.com", pairingCode.Replace("usr_demo","../outside"),
+    tunnelCode.Replace("|443|","|8080|"), tunnelCode.Replace("vrcx4","vrcx3").Replace("|443|","|47853|"),
     pairingCode.Replace("192.168.10.11","8.8.8.8"), pairingCode.Replace("AAA","!!!") })
 {
     try { Pairing.Parse(bad); throw new Exception(); }

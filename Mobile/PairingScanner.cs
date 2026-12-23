@@ -42,7 +42,7 @@ internal sealed class PairingScanner : ContentPage
             if (finished) return;
             try
             {
-                if (code.Length > 300) throw new FormatException();
+                if (code.Length > 512) throw new FormatException();
                 Pairing.Parse(code);
             }
             catch (FormatException)
@@ -90,7 +90,7 @@ internal sealed class PairingScanner : ContentPage
 
     internal static Task<bool> Confirm(Page page, Pairing pc, bool merge) =>
         page.DisplayAlertAsync(merge ? "Pair and merge data?" : "Connect to PC?",
-            $"Only continue if this is your {(pc.IsServer ? "server" : "PC")} at {pc.Host} for {pc.Account}. " +
+            $"Only continue if this is your {(pc.IsServer ? "server" : "PC")} at {pc.Address} for {pc.Account}. " +
             (merge ? "Share history, private instance details, notifications, favorites, tags and memos both ways. Merged records remain after unpairing."
                    : "Download the PC library and send pending memo edits."), "Connect", "Cancel");
 }
