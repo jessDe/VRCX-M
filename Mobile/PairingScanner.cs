@@ -7,51 +7,106 @@ namespace VRCX.Mobile;
 internal sealed class PairingScanner : ContentPage
 {
     private readonly TaskCompletionSource<string?> result = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly CameraBarcodeReaderView camera = new()
+    private static BarcodeReaderOptions ReaderOptions() => new()
     {
-        Options = new BarcodeReaderOptions { Formats = BarcodeFormats.TwoDimensional, AutoRotate = true, Multiple = false }
+        Formats = BarcodeFormat.QrCode,
+        AutoRotate = true,
+        TryHarder = true,
+        TryInverted = true,
+        Multiple = false,
+        CameraResolutionSelector = sizes => sizes.OrderBy(s => Math.Abs(s.Width * s.Height - 1920 * 1080)).First()
     };
-    private readonly Label hint = Theme.Text("Point your camera at the QR from your VRCX server or PC Mobile sync settings.", 15);
+    private readonly CameraBarcodeReaderView? camera;
+    private readonly Label hint = Theme.Text("Fit the entire QR and its border in view. If the terminal wraps, widen it and run pair again.", 14);
+    private bool importing;
     private bool finished;
 
-    private PairingScanner()
+    private PairingScanner(bool allowed)
     {
         BackgroundColor = Theme.Base;
         SafeAreaEdges = SafeAreaEdges.All;
         var grid = new Grid
         {
-            Padding = 18, RowSpacing = 16,
-            RowDefinitions = { new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto), new(GridLength.Auto) }
+            Padding = 16, RowSpacing = 10,
+            RowDefinitions = { new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Auto) }
         };
         grid.Add(Theme.Text("Scan PC or server QR", 23, bold: true));
-        grid.Add(camera, 0, 1);
+        if (allowed)
+        {
+            camera = new CameraBarcodeReaderView
+            {
+                Options = ReaderOptions(), CameraLocation = CameraLocation.Rear, IsDetecting = true
+            };
+            camera.BarcodesDetected += Detected;
+            grid.Add(camera, 0, 1);
+        }
+        else
+            hint.Text = "Allow camera access in Settings, or choose a saved QR image or paste your pairing code.";
         grid.Add(hint, 0, 2);
+        var image = Theme.Action("Open QR image");
+        var paste = Theme.Action("Paste code");
+        var actions = new Grid { ColumnSpacing = 10, ColumnDefinitions = { new(GridLength.Star), new(GridLength.Star) } };
+        actions.Add(image);
+        actions.Add(paste, 1, 0);
+        grid.Add(actions, 0, 3);
+        image.Clicked += async (_, _) => await Import(true);
+        paste.Clicked += async (_, _) => await Import(false);
         var cancel = Theme.Action("Cancel");
-        grid.Add(cancel, 0, 3);
+        grid.Add(cancel, 0, 4);
         Content = grid;
         cancel.Clicked += async (_, _) => await Finish(null);
-        camera.BarcodesDetected += Detected;
     }
 
     private void Detected(object? sender, BarcodeDetectionEventArgs args)
     {
-        var code = args.Results.FirstOrDefault(b => b.Format == BarcodeFormat.QrCode)?.Value?.Trim();
+        var code = args.Results.FirstOrDefault()?.Value;
         if (code == null) return;
         Dispatcher.Dispatch(async () =>
         {
-            if (finished) return;
-            try
+            if (!finished && !importing) await Accept(code);
+        });
+    }
+
+    private async Task Accept(string? value)
+    {
+        var code = PairingInput.Read(value, out var error);
+        if (code == null) hint.Text = error;
+        else await Finish(code);
+    }
+
+    private async Task Import(bool image)
+    {
+        if (finished || importing) return;
+        importing = true;
+        try
+        {
+            if (camera != null) camera.IsDetecting = false;
+            if (!image)
             {
-                if (code.Length > 512) throw new FormatException();
-                Pairing.Parse(code);
-            }
-            catch (FormatException)
-            {
-                hint.Text = "This isn't a VRCX pairing QR. Scan the code in PC Mobile sync.";
+                await Accept(await Clipboard.Default.GetTextAsync());
                 return;
             }
-            await Finish(code);
-        });
+            var file = await FilePicker.Default.PickAsync(new PickOptions
+            {
+                PickerTitle = "Choose a VRCX pairing QR", FileTypes = FilePickerFileType.Images
+            });
+            if (file == null || finished) return;
+            using var stream = await file.OpenReadAsync();
+            var results = await ZXing.Net.Maui.BarcodeReader.DecodeAsync(stream, ReaderOptions());
+            if (results?.FirstOrDefault()?.Value is { } code) await Accept(code);
+            else hint.Text = "No QR found. Choose a clear image with all four edges visible, or paste the code.";
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception)
+        {
+            hint.Text = image ? "Couldn’t read this image. Try another image or paste the code."
+                : "Couldn’t read the clipboard. Copy your pairing code and allow paste access.";
+        }
+        finally
+        {
+            importing = false;
+            if (camera != null && !finished) camera.IsDetecting = true;
+        }
     }
 
     private async Task Finish(string? code)
@@ -60,7 +115,7 @@ internal sealed class PairingScanner : ContentPage
         finished = true;
         try
         {
-            camera.IsDetecting = false;
+            if (camera != null) camera.IsDetecting = false;
             await Navigation.PopModalAsync();
             result.TrySetResult(code);
         }
@@ -69,21 +124,24 @@ internal sealed class PairingScanner : ContentPage
 
     protected override void OnDisappearing()
     {
-        camera.BarcodesDetected -= Detected;
-        camera.IsDetecting = false;
+        base.OnDisappearing();
+        if (importing && !finished) return;
+        if (camera != null)
+        {
+            camera.BarcodesDetected -= Detected;
+            camera.IsDetecting = false;
+        }
         if (!finished)
         {
             finished = true;
             result.TrySetResult(null);
         }
-        base.OnDisappearing();
     }
 
     internal static async Task<string?> Scan(Page page)
     {
-        if (await Permissions.RequestAsync<Permissions.Camera>() != PermissionStatus.Granted)
-            throw new InvalidDataException("Allow camera access in Settings to scan the PC QR code.");
-        var scanner = new PairingScanner();
+        var allowed = await Permissions.RequestAsync<Permissions.Camera>() == PermissionStatus.Granted;
+        var scanner = new PairingScanner(allowed);
         await page.Navigation.PushModalAsync(scanner);
         return await scanner.result.Task;
     }

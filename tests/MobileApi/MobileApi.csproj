@@ -7,10 +7,12 @@
     <BaseOutputPath>../../build/MobileApiTests/</BaseOutputPath>
   </PropertyGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
     <Compile Include="../../Mobile/ClientDatabase.cs" />
     <Compile Include="../../Mobile/VRChat/*.cs" />
     <Compile Include="../../Mobile/PhoneStore.cs" />
+    <Compile Include="../../Mobile/PairingInput.cs" />
     <Compile Include="../../Sync/*.cs" />
   </ItemGroup>
 </Project>

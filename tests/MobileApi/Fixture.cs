@@ -8,6 +8,10 @@ namespace VRCX.Mobile.VRChat;
 internal sealed class Fixture : HttpMessageHandler
 {
     internal int Checks;
+    internal readonly CookieContainer Cookies = new();
+    internal string ApprovedUser = Account;
+    internal bool MissingCookie;
+    internal bool InterruptProfile;
     internal bool Expired;
     internal int Calls;
     internal const string Account = """{"id":"usr_demo","displayName":"Sam","friends":["usr_alex"],"onlineFriends":["usr_alex"],"offlineFriends":[],"activeFriends":[],"tags":[],"badges":[],"bioLinks":[],"status":"active","statusDescription":"","state":"online","last_platform":"standalonewindows","bio":"World explorer","location":"wrld_demo:12345"}""";
@@ -30,12 +34,16 @@ internal sealed class Fixture : HttpMessageHandler
             var payload = JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct));
             if (payload.Text("deviceCode") != "dc_example") throw new InvalidOperationException();
             if (++Checks == 1) return Reply("""{"status":"pending"}""");
-            var result = Reply("{\"user\":" + Account + "}");
-            result.Headers.Add("Set-Cookie", "auth=demo-session; Path=/; Secure; HttpOnly");
-            return result;
+            if (!MissingCookie) Cookies.SetCookies(uri, "auth=demo-session; Path=/; Secure; HttpOnly");
+            return Reply("{\"user\":" + ApprovedUser + "}");
         }
-        if (Expired || !request.Headers.TryGetValues("Cookie", out var headers) || !headers.Contains("auth=demo-session"))
+        if (Expired || Cookies.GetCookieHeader(uri) != "auth=demo-session")
             return Reply("{}", 401);
+        if (path == "auth/user" && InterruptProfile)
+        {
+            InterruptProfile = false;
+            throw new HttpRequestException("Temporary profile failure");
+        }
         return path switch
         {
             "auth/user" => Reply(Account),

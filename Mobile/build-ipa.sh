@@ -32,6 +32,9 @@ test -s "$app/vrcx.png" || { echo "Missing sign-in logo in iPhone bundle." >&2; 
 plist="$app/Info.plist"
 [[ "$(plutil -extract CFBundleIdentifier raw "$plist")" == app.vrcx.mobile ]]
 [[ "$(plutil -extract CFBundleSupportedPlatforms.0 raw "$plist")" == iPhoneOS ]]
+for key in CFBundleShortVersionString CFBundleVersion; do
+    echo "$key $(plutil -extract "$key" raw "$plist")"
+done
 for key in NSCameraUsageDescription NSLocalNetworkUsageDescription; do
     [[ -n "$(plutil -extract "$key" raw "$plist")" ]] || { echo "Missing pairing permission $key" >&2; exit 1; }
 done

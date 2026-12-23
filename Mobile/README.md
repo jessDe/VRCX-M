@@ -4,6 +4,10 @@ VRCX Mobile runs the VRCX Vue client in a .NET 10 MAUI host on Android and iOS. 
 
 ## Sign in
 
+Version 1.3.1 checks the signed-in profile with VRChat after device approval. Keep the app open or return to it after approving. If a browser takes you to the Hello page, sign in at [VRChat](https://vrchat.com/home/login) and open the approval link again in the same browser before the code expires.
+
+For a dense or wrapped terminal QR, use **Show server QR** on a paired PC. The scan screen also offers **Open QR image** and **Paste code**. Use only a trusted VRCX pairing code. Keep any saved image private and remove it when finished. A VRChat login QR authorizes a device and cannot pair a sync server.
+
 **Away from home** — Version 1.3 supports a Docker server behind Cloudflare Tunnel. Follow the [Server setup](https://github.com/jessDe/VRCX-M/blob/Server/SERVER.md#cloudflare-tunnel), then scan its new QR. Confirm that the hostname matches your domain. The phone connects over WSS on port 443 and checks the paired server certificate inside that connection. No Cloudflare app is needed. A LAN QR keeps using the local network.
 
 **From Docker** — Start the service described in `SERVER.md` on the **Server** branch. Choose **Scan PC or server QR** and scan the output of `docker compose exec server dotnet VRCX.Server.dll pair` or the PC client's **Show server QR**. Confirm the trusted host and account, then use **Open vrchat.com** for your phone's own device approval. If already signed in, scan inside the **PC** library. The phone connects directly to the server even when your PC is off. Direct PC pairing remains available.

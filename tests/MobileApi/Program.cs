@@ -10,15 +10,33 @@ static void Check(bool success, string name)
 }
 
 var fixture = new Fixture();
-using var api = new Api(fixture);
+using var api = new Api(fixture, fixture.Cookies);
 var code = await api.StartLogin(default);
 Check(code.Link.Host == "vrchat.com" && code.Link.Query.Contains("ABCD1234") && !code.Link.Query.Contains(code.Secret), "trusted verification URL");
 Check(!await api.CheckLogin(code, default) && api.UserId == "", "approval pending");
 Check(await api.CheckLogin(code, default) && api.UserId == "usr_demo", "device authorization");
 var saved = api.Session;
-using var restored = new Api(new Fixture());
+var restoredFixture = new Fixture();
+using var restored = new Api(restoredFixture, restoredFixture.Cookies);
 await restored.Restore(saved, default);
 Check(restored.UserId == api.UserId, "session restore without login");
+var incomplete = new Fixture { ApprovedUser = "{}", Checks = 1, InterruptProfile = true };
+using (var retry = new Api(incomplete, incomplete.Cookies))
+{
+    var pendingLogin = await retry.StartLogin(default);
+    try { await retry.CheckLogin(pendingLogin, default); throw new Exception(); }
+    catch (HttpRequestException) { }
+    Check(await retry.CheckLogin(pendingLogin, default) && retry.UserId == api.UserId && incomplete.Checks == 2,
+        "partial approval and profile retry without spending the code twice");
+}
+foreach (var failure in new[] { new Fixture { Checks = 1, MissingCookie = true },
+    new Fixture { Checks = 1, ApprovedUser = """{"id":"usr_other"}""" } })
+{
+    using var denied = new Api(failure, failure.Cookies);
+    try { await denied.CheckLogin(await denied.StartLogin(default), default); throw new Exception(); }
+    catch (ApiError e) { Check(e.Status == 401 && denied.UserId == "", "missing cookie or different profile fails closed"); }
+}
+await TestLogin.Run();
 const string root = "https://api.vrchat.cloud/api/1/";
 Task<JsonObject> Request(string url) => RendererApi.Request(api, new() { ["url"] = url, ["method"] = "GET" }, default);
 var result = await Request(root + "auth/user/friends?n=50");
@@ -116,6 +134,11 @@ var pairingCode = $"vrcx2|192.168.10.11|47853|{new string('B',64)}|{new string('
 var docker = Pairing.Parse(pairingCode.Replace("vrcx2", "vrcx3"));
 var tunnelCode = pairingCode.Replace("vrcx2|192.168.10.11|47853", "vrcx4|sync.example.com|443");
 var tunnel = Pairing.Parse(tunnelCode);
+Check(PairingInput.Read(tunnelCode, out _) == tunnelCode &&
+    PairingInput.Read(tunnelCode.Insert(78, "\r\n"), out _) == tunnelCode, "accept scanned and terminal-wrapped server pairings");
+Check(PairingInput.Read("https://vrchat.com/home/device?code=ABCD", out var loginHint) == null &&
+    loginHint.Contains("login") && PairingInput.Read(tunnelCode + "|extra", out _) == null,
+    "distinguish VRChat approvals from VRCX pairing codes");
 Check(tunnel.IsServer && tunnel.SupportsMerge && tunnel.Address == "sync.example.com" &&
     tunnel.Host == null && tunnel.Port == 443, "Docker WSS pairing");
 foreach (var bad in new[] { "https://sync.example.com", "127.0.0.1", "localhost", "a@b.com", "sync.example.com/path",

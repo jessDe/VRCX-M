@@ -4,7 +4,7 @@
 <dict>
   <key>LSRequiresIPhoneOS</key><true/>
   <key>NSCameraUsageDescription</key>
-  <string>Scan the pairing QR code displayed by VRCX on your PC.</string>
+  <string>Scan the pairing QR code from your PC or Docker server.</string>
   <key>LSApplicationQueriesSchemes</key><array><string>vrchat</string></array>
   <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
   <key>UISupportedInterfaceOrientations</key>
