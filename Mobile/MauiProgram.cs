@@ -1,8 +1,10 @@
+using ZXing.Net.Maui.Controls;
+
 namespace VRCX.Mobile;
 
 public static class MauiProgram
 {
-    public static MauiApp CreateMauiApp() => MauiApp.CreateBuilder().UseMauiApp<App>().Build();
+    public static MauiApp CreateMauiApp() => MauiApp.CreateBuilder().UseMauiApp<App>().UseBarcodeReader().Build();
 }
 
 public sealed class App : Application

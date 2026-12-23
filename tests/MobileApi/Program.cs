@@ -112,6 +112,37 @@ Check(conflict.Pending.Count == 1, "PC memo conflict retained");
 try { pending.Merge(new("usr_other", [], [])); throw new Exception(); }
 catch (InvalidDataException) { Check(true, "PC library account isolation"); }
 
+var pairingCode = $"vrcx2|192.168.10.11|47853|{new string('B',64)}|{new string('A',64)}|usr_demo";
+Check(Pairing.Parse(pairingCode).SupportsMerge && !Pairing.Parse(pairingCode.Replace("vrcx2","vrcx1")).SupportsMerge,
+    "QR pairing distinguishes library-only and two-way protocols");
+foreach (var bad in new[] { "https://vrchat.com", pairingCode.Replace("usr_demo","../outside"),
+    pairingCode.Replace("192.168.10.11","8.8.8.8"), pairingCode.Replace("AAA","!!!") })
+{
+    try { Pairing.Parse(bad); throw new Exception(); }
+    catch (FormatException) { Check(true, "reject invalid pairing QR"); }
+}
+using (var local = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=:memory:"))
+{
+    local.Open();
+    using var cmd = local.CreateCommand();
+    cmd.CommandText = """
+        CREATE TABLE memos (user_id TEXT PRIMARY KEY, edited_at TEXT, memo TEXT);
+        CREATE TABLE world_memos (world_id TEXT PRIMARY KEY, edited_at TEXT, memo TEXT);
+        CREATE TABLE avatar_memos (avatar_id TEXT PRIMARY KEY, edited_at TEXT, memo TEXT);
+        INSERT INTO memos VALUES ('usr_alex','1','phone');
+        INSERT INTO world_memos VALUES ('wrld_2','1','local');
+        """;
+    cmd.ExecuteNonQuery();
+    var imports = PhoneStore.LocalMemos(local, Library.Empty);
+    Check(imports.Count == 2 && imports.All(e => e.Original == "") && PhoneStore.LocalMemos(local, pending).Count == 1,
+        "pre-pairing memos never overwrite PC text or an existing draft");
+    PhoneStore.MarkImported(local, imports);
+    Check(PhoneStore.LocalMemos(local, Library.Empty).Count == 0, "do not replay previously imported memos");
+    cmd.CommandText = "UPDATE memos SET edited_at='2', memo='new note'";
+    cmd.ExecuteNonQuery();
+    Check(PhoneStore.LocalMemos(local, Library.Empty).Single().Text == "new note", "detect a later unpaired edit");
+}
+
 try
 {
     Directory.CreateDirectory(FileSystem.AppDataDirectory);
@@ -123,6 +154,12 @@ try
     var loaded = await PhoneStore.Load();
     Check(loaded.Library.Pending.Single().Text == "Visit again" && loaded.Library.Data.Entries.Single() == entry,
         "memo queued from a live record absent on PC");
+    try { await PhoneStore.Remember(pairingCode, "usr_other", default); throw new Exception(); }
+    catch (InvalidDataException) { Check(true, "decline mismatched QR approval"); }
+    await PhoneStore.Remember(pairingCode, "usr_demo", default);
+    loaded = await PhoneStore.Load();
+    Check(loaded.MergeEnabled && loaded.Library.Pending.Count == 1 && loaded.Code == pairingCode &&
+        !File.ReadAllText(file).Contains(pairingCode), "QR sign-in preserves queued edits and protects pairing");
     var untouched = await PhoneStore.Synchronize("usr_other", null, default);
     Check(untouched.Library.Pending.Count == 1, "skip auto-sync on mismatched account before reading connection info");
     await loaded.SaveEdit(new("World", "wrld_demo", "", ""));

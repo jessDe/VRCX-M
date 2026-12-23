@@ -211,6 +211,13 @@ internal sealed class HomePage : ContentPage
         try
         {
             exchange = new();
+            var pc = Pairing.Parse(code);
+            var merge = account != null && pc.SupportsMerge;
+            if (account != null && account != pc.Account)
+                throw new InvalidDataException("Pair the same account that is signed in on this phone.");
+            if ((state.Code != code || (merge && !state.MergeEnabled)) &&
+                !await PairingScanner.Confirm(this, pc, merge)) return;
+            message.Text = merge ? "Merging history and library…" : "Updating PC library…";
             state = await PhoneStore.Synchronize(account, code, exchange.Token);
             var result = state.Library;
             ShowLibrary();
@@ -243,7 +250,8 @@ internal sealed class HomePage : ContentPage
             TextColor = Theme.Ink, IsPassword = true, MaxLength = 256,
             IsSpellCheckEnabled = false, IsTextPredictionEnabled = false
         };
-        var connect = Theme.Action(paired ? "Replace code and sync" : "Connect and sync", true);
+        var scan = Theme.Action("Scan PC QR code", true);
+        var connect = Theme.Action(paired ? "Replace code and sync" : "Connect and sync");
         var cancel = Theme.Action("Back to library");
         var forget = Theme.Action("Forget PC and erase local data");
         var feedback = Theme.Text("", 14, Theme.Amber);
@@ -254,7 +262,9 @@ internal sealed class HomePage : ContentPage
         if (!failedLoad)
         {
             body.Add(Theme.Text("On the same Wi-Fi, open VRCX on your PC. Go to Settings → Integrations → Mobile sync and choose Start sync.", 16));
-            body.Add(Theme.Text("Scan the QR code with a text reader or copy the code privately. Only use a code from your own PC.", 15, Theme.Muted));
+            body.Add(Theme.Text(account == null ? "Library only. To sign in and merge history, use Scan PC QR code on the welcome screen."
+                : "Scan your own PC to merge history, favorites, tags and memos. You can also paste a code below.", 15, Theme.Muted));
+            body.Add(scan);
             body.Add(Theme.Card(input, 10));
             body.Add(connect);
             body.Add(Theme.Text("Friends, favorites, memos and recent activity are saved on this device. Connecting sends any pending memo changes for this account.", 13, Theme.Muted));
@@ -264,6 +274,17 @@ internal sealed class HomePage : ContentPage
         if (paired) body.Add(cancel);
         if (paired || failedLoad) body.Add(forget);
         cancel.Clicked += (_, _) => ShowLibrary();
+        scan.Clicked += async (_, _) =>
+        {
+            body.IsEnabled = false;
+            try
+            {
+                var code = await PairingScanner.Scan(this);
+                if (code != null) await Sync(code, feedback);
+            }
+            catch (Exception ex) { feedback.Text = MainPage.Explain(ex); }
+            finally { body.IsEnabled = true; }
+        };
         connect.Clicked += async (_, _) =>
         {
             body.IsEnabled = false;

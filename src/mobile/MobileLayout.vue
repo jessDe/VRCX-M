@@ -82,6 +82,7 @@
     import { useUserStore } from '@/stores/user';
     import { useLaunchStore } from '@/stores/launch';
     import { useDashboardStore } from '@/stores/dashboard';
+    import { refreshMergedData } from '@/coordinators/refreshMergedData';
     import { showUserDialog } from '@/coordinators/userCoordinator';
     import { wsState } from '@/services/websocket';
     import Sidebar from '@/views/Sidebar/Sidebar.vue';
@@ -141,6 +142,7 @@
     useEventListener(window, 'vrcx:sync', ({ detail }) => {
         sync.value = detail;
     });
+    useEventListener(window, 'vrcx:merged', refreshMergedData);
     useEventListener(window, 'vrcx:back', () => {
         if (document.querySelector('[role=dialog], [role=menu], [role=alertdialog]')) {
             document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

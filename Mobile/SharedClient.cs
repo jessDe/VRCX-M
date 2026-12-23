@@ -110,6 +110,7 @@ internal sealed partial class MainPage
             {
                 case "mounted":
                     mounted = true;
+                    StartAutoSync();
                     Emit("connection", connected);
                     Emit("sync", tabs[4].Text?[2..]);
                     break;

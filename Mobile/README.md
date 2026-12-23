@@ -4,6 +4,10 @@ VRCX Mobile runs the VRCX Vue client in a .NET 10 MAUI host on Android and iOS. 
 
 ## Sign in
 
+**From your PC** — Sign in with the updated PC build. In **Settings → Integrations → Mobile sync** start sync and leave that page open. On the phone tap **Scan PC QR code**, allow camera access and scan your own PC. Confirm the PC and data sharing. Check the code on both screens and select **Approve matching code** on PC within two minutes. VRChat issues the phone a separate session. The QR contains a private pairing secret, never a password or login cookie. A code scan alone cannot sign someone in.
+
+**Without a PC**
+
 Choose **Sign in with VRChat** and then **Open vrchat.com**. In the browser, sign into VRChat, complete any verification and approve only if the device code matches. Return to VRCX. If the browser does not open, enter the displayed code at [VRChat device approval](https://vrchat.com/home/device). Never share a sign-in code.
 
 The [device flow](https://next.vrchat.community/reference/create-device-code) keeps your password in VRChat's browser flow. VRCX stores a session cookie using platform secure storage. The native host handles authenticated requests and the foreground WebSocket. **More → Sign out** removes the saved session and requests server logout. Local history, settings and the PC library remain on the device.
@@ -14,7 +18,7 @@ The [device flow](https://next.vrchat.community/reference/create-device-code) ke
 
 Choose **More → New Dashboard** to build a dashboard. Tap the pencil in its header to edit it again. Under **More → Settings → Interface**, select the PC theme, font and language.
 
-The PC button opens the encrypted library and pairing controls. With a matching pairing, the shared profile, world and avatar memo editors read and queue edits in that library. Without one, they use the phone's per-account SQLite database. Local history and settings stay in this app-private SQLite database. Pairing does not upload existing phone-only history or memos. Forgetting the PC library leaves the separate phone database intact.
+The PC button opens the encrypted library and pairing controls. With a matching pairing, the shared profile, world and avatar memo editors read and queue edits in that library. Without one, they use the phone's per-account SQLite database. During a merge, existing local memos enter the same queue. If both copies differ, use **Pending** to choose which text to keep.
 
 Features that require a running PC game, SteamVR, desktop files, external API hosts or file uploads are unavailable. Some PC controls inside shared dialogs may still appear. Live events require the app in the foreground. Use a current Android System WebView or iOS 16.4 or newer for the shared UI.
 
@@ -33,7 +37,7 @@ First enable full logging in VRChat under **Quick Menu → Settings → Debug**.
 
 In **More → Game Log**, use **Import log** for one .txt or .log file (extract archives first) or **Watch folder** for recurring checks. Watching checks the newest eight matching files directly in the folder every 30 seconds in the foreground and on return. It looks for output_log* and VRChat* text or log files and Player.log. The limit per file is 64 MB and 50,000 events. Watching ends when you stop it, switch to native mode, sign out or restart the app.
 
-The importer reads VRChat room visits, player arrivals and departures using the phone's local time zone. Durations depend on the closing events in the log. Repeated imports skip duplicates. History stays in the current account's local Game Log, separate from PC library sync. Stopping a watch leaves imported history intact.
+The importer reads VRChat room visits, player arrivals and departures using the phone's local time zone. Durations depend on the closing events in the log. Repeated imports skip duplicates. Imported history merges with the paired PC. Stopping a watch leaves imported history intact.
 
 ### Native mode
 
@@ -111,12 +115,18 @@ Allow local network access when prompted. A Windows-only iOS compilation checks 
 Open **PC** while signed in, or **Open PC library** from the welcome screen without signing in. The signed-in app checks the VRChat user ID before using the paired library. The signed-out library remains accessible to anyone who can unlock this device.
 
 1. On a trusted Wi-Fi network, open the PC branch of VRCX and sign in. In **Settings → Integrations → Mobile sync**, choose the PC's private IPv4 address and click **Start sync**. Permit TCP 47853 on that private network if necessary.
-2. Use a QR text reader to copy the code from the PC, or transfer the entire text privately. Paste it in VRCX Mobile and tap **Connect and sync**. Keep the code secret and clear the clipboard. It authenticates the session and pins its TLS certificate.
+2. Tap **Scan PC QR code** to pair. For a replacement, open the PC library's **PC** button first. Pasting remains available. Keep the code secret. Anyone with the code on this network can read and add records while sync is running.
 3. Browse and search people, favorite groups, worlds, avatars, local memos and the most recent 200 visits and friend events. Scroll the filter bar sideways to see every category. Cached VRChat notes and activity are read-only. Local favorites, visits and memos are shared across accounts in the same PC database.
 4. Tap a record in the library or **PC memo** on a live person, world or avatar. Clear the text to delete it. Saving queues the edit. The library syncs on opening and every two minutes while visible. Automatic sync also runs on the signed-in main screen for the matching account. Tap **Sync** for an immediate exchange. The queue holds 50 edits of up to 4,096 characters each. Use **Pending** to resolve changes made on both devices.
-5. Stopping sync, signing out or restarting the desktop revokes the code. Tap **PC** and paste the new one. Pending edits for the same account are preserved and sent when you reconnect. Only connect to your own PC.
+5. Stopping sync, signing out or restarting the desktop revokes the code. Scan the new code from the library's **PC** button. Pending edits for the same account are preserved. Ending sync does not revoke the phone's separate VRChat session.
 
-The mobile library and pairing code are encrypted together with a device-protected key. **PC → Forget PC and erase local data** removes the phone's copy, including unsent changes. Use this before switching the paired account. An **Edit VRChat note** action updates the online account. **PC memo** edits go only to the paired database. VRChat favorites and local PC favorites are separate.
+### What merges
+
+When signed in on both updated builds, VRCX merges the seven Game Log tables, five feed histories, friendship history, both notification histories, avatar history, local favorite groups and prints, avatar tags and cached world and avatar details. The Game Log includes private instance identifiers. Local PC favorites, caches, tags, logs and memos can span multiple accounts sharing one PC database. Keep a backup before pairing. The library's Activity tab is a 200-event preview. The merged tables have no 200-row limit.
+
+The merge adds missing records in batches, keeps existing records with matching keys and fills missing session durations. It does not mirror deletions outside the paired memo editor. Items present on one device can reappear on the other. Different timestamps may appear as separate events. Settings, passwords, cookies, raw files, derived charts and live VRChat account state are excluded. VRChat itself maintains the live account. The signed-out library and older PC codes support the original library and memo sync only.
+
+The mobile library and pairing code are encrypted together with a device-protected key. Forgetting the PC removes the pairing, offline library and unsent memo queue. Merged SQLite records remain on both devices. Forget the library before switching the paired account. **Edit VRChat note** updates the online account. VRChat favorites and local PC favorites are separate.
 
 ## Offline checks
 

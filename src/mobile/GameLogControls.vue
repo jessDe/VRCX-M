@@ -19,7 +19,7 @@
         <p v-if="help" class="mt-2 leading-relaxed">
             Enable full logs in VRChat’s Debug settings. On iOS, find VRChat in Files. On Android, save a log from Debug
             → Share Log File. Select a .txt or .log file, or watch its folder. VRCX checks every 30 seconds in the
-            foreground and on return during this session. History stays on this device under the current account.
+            foreground and on return during this session. History merges with your paired PC when sync is enabled.
         </p>
         <p v-if="message || busy" class="mt-1 text-muted-foreground" role="status">
             {{ busy ? 'Choosing or reading logs…' : message }}

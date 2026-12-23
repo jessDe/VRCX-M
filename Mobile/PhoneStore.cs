@@ -1,11 +1,12 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Data.Sqlite;
 using VRCX.Sync;
 
 namespace VRCX.Mobile;
 
-internal record PhoneState(string Code, Library Library)
+internal record PhoneState(string Code, Library Library, bool MergeEnabled = false)
 {
     internal static PhoneState Empty => new("", Library.Empty);
 
@@ -45,6 +46,27 @@ internal static class PhoneStore
         finally { Gate.Release(); }
     }
 
+    internal static void CheckAccount(PhoneState state, string account)
+    {
+        if (state.Library.Data.Account.Length > 0 && state.Library.Data.Account != account)
+            throw new InvalidDataException("Forget the previous PC library before switching accounts.");
+    }
+
+    internal static async Task Remember(string code, string account, CancellationToken ct)
+    {
+        var pc = Pairing.Parse(code);
+        if (pc.Account != account || !pc.SupportsMerge) throw new InvalidDataException("Pairing account mismatch.");
+        await Gate.WaitAsync(ct);
+        try
+        {
+            var state = await Read();
+            CheckAccount(state, account);
+            var library = state.Library with { Data = state.Library.Data with { Account = account }, Updated = default };
+            await Write(new(code, library, true));
+        }
+        finally { Gate.Release(); }
+    }
+
     // Serialize the entire read/modify/write with automatic sync. Never silently
     // rebase a stale editor on top of a change made by the computer.
     internal static async Task<int> QueueMemo(string account, string kind, string id, string previous,
@@ -78,6 +100,7 @@ internal static class PhoneStore
         try
         {
             var state = await Read();
+            var automatic = code == null;
             if (code == null)
             {
                 if (state.Code.Length == 0 || state.Library.Data.Account != account ||
@@ -87,13 +110,86 @@ internal static class PhoneStore
             var pairing = Pairing.Parse(code);
             if (account != null && account != pairing.Account)
                 throw new InvalidDataException("Pair the same account that is signed in on this phone.");
-            var result = await Task.Run(() => pairing.SyncAsync(state.Library, ct), ct);
-            ct.ThrowIfCancellationRequested();
-            var next = new PhoneState(code, result);
-            await Write(next);
-            return next;
+            CheckAccount(state, pairing.Account);
+            var merge = pairing.SupportsMerge && account != null && (!automatic || state.MergeEnabled);
+            return await Task.Run(async () =>
+            {
+                using var db = merge ? OpenClient(pairing.Account) : null;
+                var library = state.Library;
+                var imports = db == null ? [] : LocalMemos(db, library);
+                if (imports.Count > 0) library = library with { Pending = [..library.Pending, ..imports] };
+                var result = await pairing.SyncAsync(library, ct, db);
+                ct.ThrowIfCancellationRequested();
+                var next = new PhoneState(code, result, merge || (state.Code == code && state.MergeEnabled));
+                await Write(next);
+                if (db != null) MarkImported(db, imports);
+                return next;
+            }, ct);
         }
         finally { Gate.Release(); }
+    }
+
+    private static SqliteConnection OpenClient(string account)
+    {
+        var path = Path.Combine(FileSystem.AppDataDirectory, VRChat.Api.Id(account) + ".sqlite");
+        if (!File.Exists(path)) throw new InvalidDataException("Open the shared VRCX interface once to initialize history.");
+        var db = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = path, Mode = SqliteOpenMode.ReadWrite, Pooling = false, DefaultTimeout = 8
+        }.ToString());
+        try { db.Open(); return db; }
+        catch { db.Dispose(); throw; }
+    }
+
+    // Bring pre-pairing notes into the existing compare-and-set queue. An
+    // occupied PC memo becomes a visible conflict rather than an overwrite.
+    internal static List<Edit> LocalMemos(SqliteConnection db, Library library)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "CREATE TABLE IF NOT EXISTS vrcx_imported_memo (kind TEXT,id TEXT,stamp TEXT,PRIMARY KEY(kind,id))";
+        cmd.ExecuteNonQuery();
+        var imports = new List<Edit>();
+        cmd.CommandText = """
+            WITH local AS (
+                SELECT 'Friend' kind,user_id id,memo,edited_at FROM memos
+                UNION ALL SELECT 'World',world_id,memo,edited_at FROM world_memos
+                UNION ALL SELECT 'Avatar',avatar_id,memo,edited_at FROM avatar_memos
+            )
+            SELECT l.kind,l.id,l.memo FROM local l LEFT JOIN vrcx_imported_memo m USING(kind,id)
+            WHERE l.memo<>'' AND l.id<>'' AND (m.id IS NULL OR m.stamp IS NOT l.edited_at)
+            """;
+        using var reader = cmd.ExecuteReader();
+        while (imports.Count + library.Pending.Count < Protocol.MaxEdits && reader.Read())
+        {
+            var edit = new Edit(reader.GetString(0), reader.GetString(1), "", reader.GetString(2));
+            if (edit.Text.Length <= Protocol.MaxMemo && !library.Pending.Any(e => e.Kind == edit.Kind && e.Id == edit.Id))
+                imports.Add(edit);
+        }
+        return imports;
+    }
+
+    internal static void MarkImported(SqliteConnection db, List<Edit> imports)
+    {
+        if (imports.Count == 0) return;
+        using var tx = db.BeginTransaction();
+        foreach (var edit in imports)
+        {
+            var (table, key) = edit.Kind switch
+            {
+                "Friend" => ("memos", "user_id"),
+                "World" => ("world_memos", "world_id"),
+                "Avatar" => ("avatar_memos", "avatar_id"),
+                _ => throw new InvalidDataException()
+            };
+            using var cmd = db.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = $"INSERT OR REPLACE INTO vrcx_imported_memo SELECT @kind,@id,edited_at FROM {table} WHERE {key}=@id AND memo=@text";
+            cmd.Parameters.AddWithValue("@kind", edit.Kind);
+            cmd.Parameters.AddWithValue("@id", edit.Id);
+            cmd.Parameters.AddWithValue("@text", edit.Text);
+            cmd.ExecuteNonQuery();
+        }
+        tx.Commit();
     }
 
     private static async Task<PhoneState> Read()

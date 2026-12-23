@@ -1,4 +1,5 @@
 using VRCX.Mobile.VRChat;
+using VRCX.Sync;
 
 namespace VRCX.Mobile;
 
@@ -11,6 +12,7 @@ internal sealed partial class MainPage : ContentPage
     private CancellationTokenSource? autoSync;
     private bool foreground = true;
     private bool started;
+    private DateTimeOffset displayedSync;
 
     internal MainPage()
     {
@@ -37,7 +39,8 @@ internal sealed partial class MainPage : ContentPage
     private void StartAutoSync()
     {
         autoSync?.Cancel();
-        if (!foreground || active == null || Navigation.NavigationStack.LastOrDefault() != this) return;
+        if (!foreground || active == null || (renderer != null && !mounted) ||
+            Navigation.NavigationStack.LastOrDefault() != this) return;
         autoSync = new();
         _ = RefreshLibrary(active.UserId, autoSync.Token);
     }
@@ -50,6 +53,11 @@ internal sealed partial class MainPage : ContentPage
             {
                 var state = await PhoneStore.Synchronize(user, null, ct);
                 if (ct.IsCancellationRequested) return;
+                if (state.MergeEnabled && state.Library.Data.Account == user && state.Library.Updated != displayedSync && mounted)
+                {
+                    displayedSync = state.Library.Updated;
+                    Emit("merged", null);
+                }
                 tabs[4].Text = state.Library.Data.Account == user && state.Library.Pending.Count > 0 ? "PC •" : "PC";
                 foreach (var item in state.Library.Data.Entries)
                     if (state.Library.Data.Account == user && item.Kind == "Friend") known.TryAdd(item.Id, item.Name);
@@ -104,7 +112,8 @@ internal sealed partial class MainPage : ContentPage
         var title = Theme.Text("Welcome to VRCX", 23, bold: true);
         title.HorizontalTextAlignment = TextAlignment.Center;
         body.Add(title);
-        var device = Theme.Action("Sign in with VRChat", true);
+        var scan = Theme.Action("Scan PC QR code", true);
+        var device = Theme.Action("Sign in with VRChat");
         var library = Theme.Action("Open PC library");
         var message = Theme.Text(feedback, 14, Theme.Amber);
         if (retry)
@@ -113,6 +122,25 @@ internal sealed partial class MainPage : ContentPage
             resume.Clicked += async (_, _) => { body.IsEnabled = false; await Restore(); };
             body.Add(resume);
         }
+        body.Add(scan);
+        body.Add(Theme.Text("Sign in and merge with your PC. Open Settings → Integrations → Mobile sync on the PC and choose Start sync.", 14, Theme.Muted));
+        scan.Clicked += async (_, _) =>
+        {
+            body.IsEnabled = false;
+            try
+            {
+                var code = await PairingScanner.Scan(this);
+                if (code == null) return;
+                var pc = Pairing.Parse(code);
+                if (!pc.SupportsMerge) throw new InvalidDataException("Update VRCX on the PC to use QR login.");
+                PhoneStore.CheckAccount(await PhoneStore.Load(), pc.Account);
+                if (!await PairingScanner.Confirm(this, pc, true)) return;
+                message.Text = "Contacting VRChat and your PC…";
+                await SignIn(code);
+            }
+            catch (Exception ex) { message.Text = Explain(ex); }
+            finally { body.IsEnabled = true; }
+        };
         body.Add(device);
         body.Add(Theme.Text("Approve this device on vrchat.com in your browser. Your password stays with VRChat.", 14, Theme.Muted));
         body.Add(message);
@@ -130,7 +158,7 @@ internal sealed partial class MainPage : ContentPage
         Content = new ScrollView { Content = body };
     }
 
-    private async Task SignIn()
+    private async Task SignIn(string? pcCode = null)
     {
         var cts = login = new();
         var ct = cts.Token;
@@ -138,10 +166,20 @@ internal sealed partial class MainPage : ContentPage
         try
         {
             var device = await api.StartLogin(ct);
+            var pc = pcCode == null ? null : Pairing.Parse(pcCode);
+            if (pc != null)
+            {
+                try { await pc.RequestLogin(device.Code, ct); }
+                catch (Exception) when (!ct.IsCancellationRequested)
+                {
+                    throw new InvalidDataException("Could not request PC approval. Check Wi-Fi, leave Mobile sync open and scan again.");
+                }
+            }
             var body = new VerticalStackLayout { Padding = new Thickness(24, 42), Spacing = 18 };
             body.Add(Theme.Text("SIGN IN   /   VRCHAT", 14, Theme.Mint, true));
             body.Add(Theme.Text("Confirm your device", 30, bold: true));
-            body.Add(Theme.Text("Open VRChat, check that the code matches, and approve. Return here when you’re done."));
+            body.Add(Theme.Text(pc == null ? "Open VRChat, check that the code matches, and approve. Return here when you’re done."
+                : "In Mobile sync on your PC, check that this code matches and approve within two minutes. Your phone will sign in and merge automatically."));
             body.Add(Theme.Card(Theme.Text(device.Code, 32, Theme.Mint, true)));
             var launch = Theme.Action("Open vrchat.com", true);
             var cancel = Theme.Action("Cancel");
@@ -152,7 +190,7 @@ internal sealed partial class MainPage : ContentPage
                 catch { status.Text = "Visit vrchat.com/home/device and enter the code above."; }
             };
             cancel.Clicked += (_, _) => Welcome();
-            body.Add(launch);
+            if (pc == null) body.Add(launch);
             body.Add(status);
             body.Add(cancel);
             Content = new ScrollView { Content = body };
@@ -166,6 +204,15 @@ internal sealed partial class MainPage : ContentPage
                     if (!await api.CheckLogin(device, ct)) continue;
                     ct.ThrowIfCancellationRequested();
                     cancel.IsEnabled = launch.IsEnabled = false;
+                    if (pc != null)
+                    {
+                        if (api.UserId != pc.Account)
+                        {
+                            try { await api.Send("logout", "PUT", ct: ct); } catch { }
+                            throw new InvalidDataException("The approved account differs from the PC pairing. No data was shared.");
+                        }
+                        await PhoneStore.Remember(pcCode!, api.UserId, ct);
+                    }
                     await Enter(api, ct);
                     return;
                 }
@@ -201,6 +248,7 @@ internal sealed partial class MainPage : ContentPage
         if (active is not { } api) return;
         if (!expired && !await DisplayAlertAsync("Sign out?", "Your PC library and unsent local memos stay on this phone.", "Sign out", "Cancel")) return;
         active = null;
+        displayedSync = default;
         CloseSharedClient();
         autoSync?.Cancel();
         pipeline?.Cancel();
