@@ -34,6 +34,11 @@ test -s "$app/wwwroot/mobile.html" || { echo "Missing shared UI in iPhone bundle
 # The app: scheme in WKWebView has an opaque origin. Do not ship a module
 # entry or require a cross-origin load from the local MAUI scheme handler.
 grep -Fq "script-src 'self' app://0.0.0.1;" "$app/wwwroot/mobile.html"
+# The iOS startup command must work with string evaluation disabled.
+if grep -Fq "'unsafe-eval'" "$app/wwwroot/mobile.html"; then
+    echo "The mobile page must not enable unsafe-eval." >&2
+    exit 1
+fi
 grep -Fq '<script defer src="/assets/' "$app/wwwroot/mobile.html"
 if grep -Eq 'type="module"|modulepreload|crossorigin' "$app/wwwroot/mobile.html"; then
     echo "Unexpected cross-origin mobile bundle request." >&2

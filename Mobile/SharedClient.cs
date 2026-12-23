@@ -16,6 +16,7 @@ internal sealed partial class MainPage
     private Label? startupStatus;
     private VerticalStackLayout? startupActions;
     private ActivityIndicator? startupSpinner;
+    private string startupStep = "";
 
     private void ShowSharedClient(Api api)
     {
@@ -26,6 +27,7 @@ internal sealed partial class MainPage
         renderer = new HybridWebView { HybridRoot = "wwwroot", DefaultFile = "mobile.html", BackgroundColor = Theme.Base };
         renderer.RawMessageReceived += OnClientMessage;
         startupStatus = Theme.Text("Opening the PC interface…", 15, Theme.Muted);
+        startupStep = "Waiting for the bundled page to load.";
         startupStatus.HorizontalTextAlignment = TextAlignment.Center;
         startupSpinner = new ActivityIndicator { Color = Theme.Mint, IsRunning = true };
         var retry = Theme.Action("Retry PC interface", true);
@@ -57,14 +59,24 @@ internal sealed partial class MainPage
         catch (OperationCanceledException) { return; }
         // A slow database upgrade or network request must not unload the shared UI.
         if (!ct.IsCancellationRequested && !mounted && startupActions != null)
+        {
             startupActions.IsVisible = true;
+            ShowStartupStep(startupStep);
+        }
     }
 
-    private void StartupFailed()
+    private void ShowStartupStep(string step)
+    {
+        startupStep = step;
+        if (startupActions?.IsVisible == true && startupSpinner?.IsRunning == true && startupStatus != null)
+            startupStatus.Text = step;
+    }
+
+    private void StartupFailed(string reason = "The PC interface couldn’t finish opening.")
     {
         if (mounted || startupActions == null || startupStatus == null || startupSpinner == null) return;
         startupSpinner.IsRunning = false;
-        startupStatus.Text = "The PC interface couldn’t finish opening. You can retry without signing in again.";
+        startupStatus.Text = reason + " You can retry without signing in again.";
         startupActions.IsVisible = true;
     }
 
@@ -140,16 +152,33 @@ internal sealed partial class MainPage
         {
             if (e.Message == "ready")
             {
+                if (channel.Length != 0) return;
+                ShowStartupStep("Connecting the PC interface to the app.");
                 // Only hand the per-view capability to the top-level, packaged MAUI page.
                 channel = Guid.NewGuid().ToString("N");
-                // Return a primitive to WKWebView, not the Promise from the async entry point.
-                await view.EvaluateJavaScriptAsync(
-                    $"if (window === top && /^(https|app):$/.test(location.protocol) && location.host === '0.0.0.1' && location.pathname === '/' && typeof window.startVrcx === 'function') void window.startVrcx('{channel}'); true;");
+                var script = $"window === top && /^(https|app):$/.test(location.protocol) && location.host === '0.0.0.1' && location.pathname === '/' && typeof window.startVrcx === 'function' ? (void window.startVrcx('{channel}'), 'started') : 'rejected'";
+#if IOS
+                // MAUI 10.0.20 wraps HybridWebView scripts in eval() on iOS, which
+                // the page's CSP blocks. Run the guarded expression directly in WebKit.
+                if (view.Handler?.PlatformView is not WebKit.WKWebView web)
+                    throw new InvalidOperationException();
+                using var result = await web.EvaluateJavaScriptAsync(script);
+                var started = result?.ToString() == "started";
+#else
+                var result = await view.EvaluateJavaScriptAsync(script);
+                var started = result?.Trim('"') == "started";
+#endif
+                if (!ct.IsCancellationRequested && view == renderer && !started)
+                    StartupFailed("The PC interface did not accept the startup command.");
                 return;
             }
             var message = JsonNode.Parse(e.Message);
             if (channel.Length == 0 || message.Text("nonce") != channel) return;
             var method = message.Text("method");
+            if (!mounted && method.StartsWith("Execute", StringComparison.Ordinal))
+                ShowStartupStep("Preparing the local PC database.");
+            else if (!mounted && method is "me" or "request")
+                ShowStartupStep("Loading VRChat account data.");
             var args = message!["args"]!.AsArray();
             reply["id"] = message["id"]!.GetValue<int>();
             switch (method)
@@ -244,7 +273,8 @@ internal sealed partial class MainPage
         {
             if (e.Message == "ready")
             {
-                if (!ct.IsCancellationRequested && view == renderer) StartupFailed();
+                if (!ct.IsCancellationRequested && view == renderer)
+                    StartupFailed("The app couldn’t start the PC interface script.");
                 return;
             }
             reply["error"] = ex is SqliteException ? ex.Message : Explain(ex);
