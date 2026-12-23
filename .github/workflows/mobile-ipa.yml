@@ -6,13 +6,21 @@ on:
       - '.github/workflows/mobile-ipa.yml'
       - 'Mobile/build-ipa.sh'
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Mac build host (both produce an ARM64 iPhone app)
+        type: choice
+        default: macos-26-intel
+        options:
+          - macos-26-intel
+          - macos-26
 
 permissions:
   contents: read
 
 jobs:
   package:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 45
     defaults:
       run:
