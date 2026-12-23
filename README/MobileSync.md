@@ -14,9 +14,22 @@ Run `build/Cef/VRCX.exe` with its dependencies and HTML directory in place.
 
 ## Docker server
 
-Follow `SERVER.md` on the **Server** branch and run `docker compose exec server dotnet VRCX.Server.dll code` on your Docker host. In **Settings → Integrations → Mobile sync → Docker server**, paste that private code and select **Connect and merge**. Keep the PC and phone on the trusted LAN. The PC uses an outbound connection, so you only need the listening port on Docker. Choose **Show server QR** for the phone. Either client can work while the other is closed.
+Follow [SERVER.md](https://github.com/jessDe/VRCX-M/blob/Server/SERVER.md) to start Docker on a LAN or behind Cloudflare Tunnel. Use the server's `code` command with your chosen Compose file. In **Settings → Integrations → Mobile sync → Docker server**, paste that private code and select **Connect and merge**. Choose **Show server QR** for the phone. Either client can work while the other is closed.
+
+The Cloudflare code uses WSS on port 443 with a second, pinned TLS connection inside it. The PC needs no cloudflared installation. After changing the hostname or switching modes, replace the saved pairing on each client. The LAN code still requires a trusted local network.
 
 The PC saves the pairing per account using Windows user protection or a user-only file on Linux. It reconnects at login and syncs about every two minutes. Use **Sync now** for an immediate exchange. Conflicting memos appear with **Keep PC** and **Keep server** choices. **Disconnect and forget** removes the saved link and keeps merged records. The server may continue tracking even if both clients sign out.
+
+### Test a tunnel locally
+
+For development, build the Server branch as `vrcx-server:test`. Run the following in the PC checkout against a fresh disposable container. The test uses a loopback TLS proxy and a temporary certificate. It never needs a real DNS entry or tunnel token. It checks route restrictions, certificate pinning, authentication, two-way merge and conflicts.
+
+```sh
+docker run --rm -d --name vrcx-test -e VRCX_DOMAIN=sync.example.com -e VRCX_ACCOUNT=usr_22222222-1111-4444-9999-000000000001 -p 127.0.0.1:49183:8080 vrcx-server:test
+# Wait for the server to start, then pass the test code through stdin.
+docker exec vrcx-test dotnet VRCX.Server.dll code | dotnet run --project tests/MobileSync -- --docker 49183
+docker stop vrcx-test
+```
 
 ## Direct phone sync
 

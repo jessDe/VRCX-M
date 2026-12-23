@@ -9,9 +9,12 @@ internal static class ServerCheck
     internal static async Task Run(int port)
     {
         var code = Console.ReadLine() ?? throw new InvalidDataException();
-        var peer = Pairing.Parse(code) with { Host = IPAddress.Loopback, Port = port };
+        var peer = Pairing.Parse(code);
         if (peer.Account != "usr_22222222-1111-4444-9999-000000000001" || !peer.IsServer)
             throw new InvalidOperationException("Use the disposable server test account.");
+        using var proxy = peer.Domain == null ? null : new TestTunnel(port);
+        peer = proxy == null ? peer with { Host = IPAddress.Loopback, Port = port } : proxy.Route(peer);
+        if (proxy != null) await TestTunnel.CheckRoute(port);
         var p = DatabaseMerge.Prefix(peer.Account);
         var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid()}.sqlite3");
         var name = Guid.NewGuid().ToString("N");
@@ -49,6 +52,17 @@ internal static class ServerCheck
                 """);
             using var hub = new HubClient(peer, peer.Account, pc.ConnectionString);
             await hub.Sync(default);
+            if (proxy != null)
+            {
+                foreach (var invalid in new[] { peer with { Pin = new byte[32] }, peer with { Token = new string('0',64) } })
+                {
+                    try { await invalid.SyncAsync(Library.Empty); }
+                    catch (Exception ex) when (ex is IOException or System.Security.Authentication.AuthenticationException
+                        or System.Net.WebSockets.WebSocketException) { continue; }
+                    throw new Exception("Tunnel accepted an invalid server pin or token");
+                }
+                Console.WriteLine("Passed inner certificate pin and token checks through WSS");
+            }
             Sql(mobile, $"INSERT INTO gamelog_location(created_at,world_name,location) VALUES ('{name}','Test World','room')");
             var library = await peer.SyncAsync(Library.Empty, default, mobile);
             var record = library.Data.Entries.Single(e => e.Id == user);

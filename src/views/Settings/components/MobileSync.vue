@@ -1,7 +1,7 @@
 <template>
     <SettingsGroup title="Mobile sync">
         <template #description>
-            Merge history, notifications, favorites, tags and memos over trusted Wi-Fi. Local favorites, game logs
+            Merge history, notifications, favorites, tags and memos over a LAN or Cloudflare Tunnel. Local favorites, game logs
             (including private instances) and memos may include other accounts in this database.
             Signing out pauses this client. A Docker server stays online independently.
         </template>
@@ -12,7 +12,7 @@
                     <p class="text-sm">Paste your own server’s pairing code to merge both ways and reconnect on login.</p>
                     <div class="flex flex-wrap gap-2">
                         <input v-model.trim="serverCode" class="min-w-48 flex-1 rounded-md border bg-background p-2"
-                            type="password" maxlength="256" placeholder="Server pairing code" autocomplete="off"
+                            type="password" maxlength="512" placeholder="Server pairing code" autocomplete="off"
                             aria-label="Server pairing code" />
                         <Button size="sm" :disabled="busy || !serverCode" @click="connectHub">Connect and merge</Button>
                     </div>
