@@ -1,5 +1,7 @@
 # Sync with VRCX Mobile
 
+After the first database sync, matching Feed observations from the same user within two seconds are treated as one event. An intervening state change starts a new event. Existing history is left intact. Update all connected clients and the server to apply the rule on each device.
+
 Build the desktop app from the **PC** branch using the usual VRCX build process. Build the companion from the **Mobile** branch using its Mobile/README.md. Use matching versions of both apps.
 
 On Windows x64, with .NET 10 and Node.js 24.15 or later installed, run the following from the repository root.

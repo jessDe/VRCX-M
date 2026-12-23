@@ -114,7 +114,39 @@ try
         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1234)
         INSERT INTO usr1_feed_status (created_at,user_id,status) SELECT i,'usr_2','Online' FROM n;
         """);
+    // Both clients observed the same login before the first merge. Keep each
+    // original timestamp, preserve existing duplicates, and ignore new copies.
+    Sql("""
+        INSERT INTO usr1_feed_online_offline(created_at,user_id,type,location) VALUES
+            ('2026-12-23T15:12:28.186Z','usr_near','Online','private'),
+            ('2026-12-22T15:12:28.186Z','usr_existing','Online','private'),
+            ('2026-12-22T15:12:28.251Z','usr_existing','Online','private');
+        """);
+    PhoneSql("""
+        INSERT INTO usr1_feed_online_offline(created_at,user_id,type,location)
+        VALUES ('2026-12-23T15:12:28.717Z','usr_near','Online','private');
+        """);
     var merged = await client.SyncAsync(Library.Empty, default, phone);
+    Check(Count(db, "usr1_feed_online_offline WHERE user_id='usr_existing'") == 2, "existing Feed history untouched");
+    Check(Count(db, "usr1_feed_online_offline WHERE user_id='usr_near'") == 1 &&
+        Count(phone, "usr1_feed_online_offline WHERE user_id='usr_near'") == 1, "same login merges in both directions");
+    foreach (var target in new System.Data.Common.DbConnection[] { db, phone })
+    {
+        using var insert = target.CreateCommand();
+        insert.CommandText = """
+            INSERT OR IGNORE INTO usr1_feed_online_offline(created_at,user_id,type,location)
+            VALUES ('2026-12-23T15:12:28.251Z','usr_near','Online','private')
+            """;
+        Check(insert.ExecuteNonQuery() == 0, "late local observation returns no inserted row");
+    }
+    PhoneSql("""
+        INSERT INTO usr1_feed_online_offline(created_at,user_id,type,location) VALUES
+            ('2026-12-23T15:12:28.800Z','usr_near','Offline','private'),
+            ('2026-12-23T15:12:28.900Z','usr_near','Online','private'),
+            ('2026-12-23T15:12:28.950Z','usr_near','Online','another'),
+            ('2026-12-23T15:12:28.950Z','usr_other','Online','private'),
+            ('2026-12-23T15:12:31.000Z','usr_near','Online','another');
+        """);
     Check(merged.Data.Entries.Any(e => e.Id == "wrld_9") && Count(db, "gamelog_join_leave") == 1 &&
         Count(db, "avatar_tags") == 1 && Count(db, "usr1_friend_log_history") == 1 &&
         Count(db, "gamelog_location WHERE time=120000") == 1, "mobile history, tags, favorites and completed duration reach PC");
@@ -126,6 +158,10 @@ try
     await client.SyncAsync(merged, default, phone);
     Check(Count(db, "usr1_feed_status") == 1235 && Count(phone, "usr1_feed_status") == 1235 &&
         Count(db, "favorite_world") == 1 && Count(phone, "favorite_friend") == 1, "incremental merge and replay without duplicate rows");
+    Check(Count(db, "usr1_feed_online_offline WHERE user_id='usr_near'") == 5 &&
+        Count(phone, "usr1_feed_online_offline WHERE user_id='usr_near'") == 5 &&
+        Count(db, "usr1_feed_online_offline WHERE user_id='usr_other'") == 1,
+        "rapid relogin, different location, different user and later event survive replay");
     // Drop a batch midway through an insert, then retry with the same stable
     // PC database identity. No partial page or skipped rows should remain.
     Sql("""

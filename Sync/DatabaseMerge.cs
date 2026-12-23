@@ -49,9 +49,9 @@ internal sealed class DatabaseMerge
             new(p+"friend_log_history", "created_at,type,user_id,display_name,previous_display_name,trust_level,previous_trust_level,friend_number", "created_at,user_id,type"),
             new(p+"feed_gps", "created_at,user_id,display_name,location,world_name,previous_location,time,group_name", "created_at,user_id,location"),
             new(p+"feed_status", "created_at,user_id,display_name,status,status_description,previous_status,previous_status_description", "created_at,user_id,status,status_description"),
-            new(p+"feed_bio", "created_at,user_id,display_name,bio,previous_bio,bio_links,previous_bio_links", "created_at,user_id,bio"),
+            new(p+"feed_bio", "created_at,user_id,display_name,bio,previous_bio,bio_links,previous_bio_links", "created_at,user_id,bio,bio_links"),
             new(p+"feed_avatar", "created_at,user_id,display_name,owner_id,avatar_name,current_avatar_image_url,current_avatar_thumbnail_image_url,previous_current_avatar_image_url,previous_current_avatar_thumbnail_image_url", "created_at,user_id,current_avatar_image_url"),
-            new(p+"feed_online_offline", "created_at,user_id,display_name,type,location,world_name,time,group_name", "created_at,user_id,type"),
+            new(p+"feed_online_offline", "created_at,user_id,display_name,type,location,world_name,time,group_name", "created_at,user_id,type,location"),
             new(p+"notifications", "id,created_at,type,sender_user_id,sender_username,receiver_user_id,message,world_id,world_name,image_url,invite_message,request_message,response_message,expired"),
             new(p+"notifications_v2", "id,created_at,updated_at,expires_at,type,link,link_text,message,title,image_url,seen,sender_user_id,sender_username,data,responses,details"),
             new(p+"avatar_history", "avatar_id,created_at,time", Incremental: false,
@@ -73,6 +73,48 @@ internal sealed class DatabaseMerge
             new(p+"notes", "user_id,display_name,note,created_at", Incremental: false,
                 Update: "display_name=excluded.display_name,note=excluded.note,created_at=excluded.created_at", UploadOnly: true)
         ];
+        InstallFeedGuards(p);
+    }
+
+    // Independent trackers timestamp the same transition slightly differently.
+    // Guard both merge inserts and subsequent live writes on other connections.
+    // Only the immediate neighbours count: Online -> Offline -> Online is real.
+    private void InstallFeedGuards(string prefix)
+    {
+        using var tx = db.BeginTransaction();
+        void Guard(string suffix, string same)
+        {
+            var name = prefix + "feed_" + suffix;
+            // Reuse the merge's timestamp index. Keep the range indexable even on
+            // a large initial import and skip non-ISO legacy timestamps.
+            Execute($"CREATE INDEX IF NOT EXISTS sync_{name}_idx ON {name}(created_at,user_id)", tx);
+            Execute($"""
+                CREATE TRIGGER IF NOT EXISTS vrcx_{name}_dedup_v1
+                BEFORE INSERT ON {name}
+                WHEN NEW.user_id <> '' AND length(NEW.created_at)=24
+                 AND NEW.created_at=strftime('%Y-%m-%dT%H:%M:%fZ',NEW.created_at)
+                 AND (
+                    (SELECT {same} FROM {name}
+                     WHERE user_id=NEW.user_id AND created_at BETWEEN
+                        strftime('%Y-%m-%dT%H:%M:%fZ',NEW.created_at,'-2 seconds') AND NEW.created_at
+                     ORDER BY created_at DESC,id DESC LIMIT 1)
+                    OR
+                    (SELECT {same} FROM {name}
+                     WHERE user_id=NEW.user_id AND created_at BETWEEN
+                        NEW.created_at AND strftime('%Y-%m-%dT%H:%M:%fZ',NEW.created_at,'+2 seconds')
+                     ORDER BY created_at,id LIMIT 1)
+                 )
+                BEGIN
+                    SELECT RAISE(IGNORE);
+                END;
+                """, tx);
+        }
+        Guard("online_offline", "type=NEW.type AND (location IS NEW.location OR coalesce(location,'')='' OR coalesce(NEW.location,'')='')");
+        Guard("gps", "location=NEW.location");
+        Guard("status", "status=NEW.status AND coalesce(status_description,'')=coalesce(NEW.status_description,'')");
+        Guard("bio", "bio IS NEW.bio AND coalesce(bio_links,'[]')=coalesce(NEW.bio_links,'[]')");
+        Guard("avatar", "current_avatar_image_url=NEW.current_avatar_image_url");
+        tx.Commit();
     }
 
     private DbCommand Command(string sql, DbTransaction? tx = null, params object[] values)
