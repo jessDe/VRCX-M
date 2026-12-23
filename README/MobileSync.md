@@ -2,6 +2,16 @@
 
 Build the desktop app from the **PC** branch using the usual VRCX build process. Build the companion from the **Mobile** branch using its Mobile/README.md. Use matching versions of both apps.
 
+On Windows x64, with .NET 10 and Node.js 24.15 or later installed, run the following from the repository root.
+
+```powershell
+npm.cmd ci
+npm.cmd run prod
+dotnet build Dotnet/VRCX-Cef.csproj -p:Platform=x64 -c Release
+```
+
+Run `build/Cef/VRCX.exe` with its dependencies and HTML directory in place.
+
 1. Sign in on the PC and connect both devices to the same trusted private network.
 2. Open **Settings → Integrations → Mobile sync**. Select the PC's Wi-Fi or Ethernet IPv4 address and click **Start sync**. If prompted, allow inbound TCP 47853 on your private network only. Avoid port forwarding.
 3. On the phone, use a camera or QR text reader to copy the code, or transfer the entire text privately. Paste it in VRCX Mobile and connect. Hide the code on the PC and clear it from your clipboard.
