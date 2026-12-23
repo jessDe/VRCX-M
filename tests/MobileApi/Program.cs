@@ -93,6 +93,8 @@ using (var db = new ClientDatabase(":memory:"))
     await db.Execute("ExecuteNonQuery", "CREATE TABLE configs (id INTEGER PRIMARY KEY, key TEXT, value TEXT)", null, default);
     var parameters = JsonNode.Parse("""{"@key":"a'b","@value":"☃"}""")!.AsObject();
     var id = await db.Execute("ExecuteInsert", "INSERT INTO configs(key,value) VALUES (@key,@value)", parameters, default);
+    var ignored = await db.Execute("ExecuteInsert", "INSERT OR IGNORE INTO configs(id,key) VALUES (1,'ignored')", null, default);
+    Check(ignored.GetValue<long>() == 0, "ignored Feed inserts cannot reuse an earlier row ID");
     var data = await db.Execute("Execute", "SELECT id, key, value, NULL FROM configs", null, default);
     Check(id.GetValue<long>() == 1 && data[0]![1]!.ToString() == "a'b" && data[0]![2]!.ToString() == "☃"
         && data[0]![3] == null, "desktop SQLite positional results and named parameters");

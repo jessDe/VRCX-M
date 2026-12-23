@@ -36,6 +36,8 @@ internal sealed class ClientDatabase(string path) : IDisposable
                 {
                     var count = command.ExecuteNonQuery();
                     if (method == "ExecuteNonQuery") return JsonValue.Create(count)!;
+                    // An ignored duplicate leaves last_insert_rowid() pointing at an older row.
+                    if (count == 0) return JsonValue.Create(0L)!;
                     command.Parameters.Clear();
                     command.CommandText = "SELECT last_insert_rowid()";
                     return JsonValue.Create((long)command.ExecuteScalar()!)!;
