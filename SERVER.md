@@ -75,7 +75,9 @@ Back up existing databases first. Use matching versions of the **PC** and **Mobi
 
 The server merges existing Game Logs, feed, friendship and notification history, avatar history, cached world and avatar metadata, local favorites, prints, tags and local memos. The PC supplies cached names, trust levels and notes to the server's offline library. Those directory entries are a cache and may be stale. Changes to live VRChat account data still go through VRChat. Device preferences, account sessions, raw log files and private application settings are excluded from sync.
 
-History is additive and uses the existing record keys. Events observed by two clients at slightly different times may appear twice. Most deletions do not propagate, so a favorite may reappear. For mismatched memos use **Keep PC** or **Keep server** in desktop sync settings, or review the phone's Pending tab. Memos up to 4,096 characters can be edited over sync. Some PC tables including local favorites, game logs, private instance identifiers and memos are database-wide and may include other accounts.
+After the first database sync, matching Feed observations from the same user within two seconds are treated as one event. An intervening state change starts a new event. Existing history is left intact. Update all connected clients and the server to apply the rule on each device.
+
+History is additive and uses the existing record keys. Most deletions do not propagate, so a favorite may reappear. For mismatched memos use **Keep PC** or **Keep server** in desktop sync settings, or review the phone's Pending tab. Memos up to 4,096 characters can be edited over sync. Some PC tables including local favorites, game logs, private instance identifiers and memos are database-wide and may include other accounts.
 
 ## Optional always-on tracking
 
