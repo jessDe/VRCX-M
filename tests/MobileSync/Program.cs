@@ -3,6 +3,12 @@ using System.Net;
 using System.Text.RegularExpressions;
 using VRCX.Sync;
 
+if (args is ["--docker", var port])
+{
+    await ServerCheck.Run(int.Parse(port));
+    return;
+}
+
 static void Check(bool success, string message)
 {
     if (!success) throw new Exception(message);

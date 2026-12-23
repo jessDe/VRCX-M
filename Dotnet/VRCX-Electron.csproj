@@ -95,6 +95,7 @@
     <Content Remove="DBMerger\**" />
     <Compile Remove="DBMerger\**" />
     <Compile Include="..\Sync\Protocol.cs" />
+    <Compile Include="..\Sync\SyncClient.cs" />
     <Compile Include="..\Sync\DatabaseMerge.cs" />
   </ItemGroup>
 

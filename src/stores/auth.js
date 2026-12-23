@@ -7,6 +7,7 @@ import Noty from 'noty';
 
 import { runLoginSuccessFlow, runLogoutFlow } from '../coordinators/authCoordinator';
 import { AppDebug } from '../services/appConfig';
+import { refreshMobileMemos } from '../coordinators/mobileSync';
 import { authRequest } from '../api';
 import { database } from '../services/database';
 import { escapeTag } from '../shared/utils';
@@ -870,6 +871,7 @@ export const useAuthStore = defineStore('Auth', () => {
         await database.initUserTables(userStore.currentUser.id);
         advancedSettingsStore.runAvatarAutoCleanup(userStore.currentUser.id);
         watchState.isLoggedIn = true;
+        if (await window.AppApi?.ConnectSyncHub?.('', userStore.currentUser.id)) refreshMobileMemos(true);
         AppApi.CheckGameRunning(); // restore state from hot-reload
 
         activityStore.startFullCacheBuild(userStore.currentUser.id);

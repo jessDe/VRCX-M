@@ -189,6 +189,10 @@ declare global {
         VrcClosedGracefully(): Promise<boolean>;
         GetVRChatLaunchArguments(): Promise<string>;
         MobileSyncInfo(): Promise<string>;
+        ConnectSyncHub(code: string, account: string): Promise<boolean>;
+        ForgetSyncHub(account: string): Promise<void>;
+        SyncHubNow(): Promise<void>;
+        ResolveHubMemo(kind: string, id: string, keepPc: boolean): Promise<void>;
         TakeMobileLogin(account: string, userCode: string): Promise<boolean>;
         MobileSyncChanges(): Promise<string>;
         StartMobileSync(address: string, account: string): Promise<void>;

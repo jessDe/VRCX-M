@@ -3,10 +3,40 @@
         <template #description>
             Merge history, notifications, favorites, tags and memos over trusted Wi-Fi. Local favorites, game logs
             (including private instances) and memos may include other accounts in this database.
-            Signing out or quitting ends sharing.
+            Signing out pauses this client. A Docker server stays online independently.
         </template>
         <div class="flex flex-col gap-3 py-2">
-            <div class="flex flex-wrap items-center gap-3">
+            <div v-if="!code || hub" class="flex flex-col gap-2 rounded-md border p-3">
+                <strong>Docker server</strong>
+                <template v-if="!hub">
+                    <p class="text-sm">Paste your own server’s pairing code to merge both ways and reconnect on login.</p>
+                    <div class="flex flex-wrap gap-2">
+                        <input v-model.trim="serverCode" class="min-w-48 flex-1 rounded-md border bg-background p-2"
+                            type="password" maxlength="256" placeholder="Server pairing code" autocomplete="off"
+                            aria-label="Server pairing code" />
+                        <Button size="sm" :disabled="busy || !serverCode" @click="connectHub">Connect and merge</Button>
+                    </div>
+                </template>
+                <template v-else>
+                    <p class="text-sm">{{ status }}</p>
+                    <div class="flex flex-wrap gap-2">
+                        <Button size="sm" @click="syncNow">Sync now</Button>
+                        <Button size="sm" variant="outline" @click="show = !show">{{ show ? 'Hide code' : 'Show server QR' }}</Button>
+                        <Button size="sm" variant="outline" @click="forgetHub">Disconnect and forget</Button>
+                    </div>
+                    <div v-for="item in conflicts" :key="item.Kind + item.Id" class="border-t py-2 text-sm">
+                        <strong>Memo changed on both devices · {{ item.Id }}</strong>
+                        <p class="break-all whitespace-pre-wrap">PC · {{ item.Local || '(deleted)' }}</p>
+                        <p class="break-all whitespace-pre-wrap">Server · {{ item.Remote || '(deleted)' }}</p>
+                        <div class="mt-2 flex gap-2">
+                            <Button size="sm" variant="outline" @click="resolve(item, true)">Keep PC</Button>
+                            <Button size="sm" variant="outline" @click="resolve(item, false)">Keep server</Button>
+                        </div>
+                    </div>
+                </template>
+            </div>
+            <div v-if="!hub" class="flex flex-wrap items-center gap-3">
+                <strong>Direct phone sync</strong>
                 <select
                     v-model="address"
                     class="rounded-md border bg-background p-2"
@@ -24,7 +54,7 @@
                 </template>
             </div>
             <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
-            <p v-else-if="!addresses.length && !busy" class="text-sm">Connect to a private IPv4 network to start.</p>
+            <p v-else-if="!addresses.length && !busy && !hub" class="text-sm">Connect to a private IPv4 network to start.</p>
             <div v-if="login && code" class="rounded-md border p-4" role="status">
                 <strong>Sign your phone in as {{ user.currentUser.displayName }}?</strong>
                 <p class="my-2 font-mono text-2xl tracking-widest">{{ login }}</p>
@@ -39,7 +69,8 @@
                 <img :src="qr" width="280" height="280" alt="Private VRCX pairing code" />
                 <div class="flex min-w-48 flex-1 flex-col gap-2 text-sm">
                     <p>
-                        In VRCX Mobile choose Scan PC QR code. Stay on this screen to approve sign-in.
+                        In VRCX Mobile choose Scan PC or server QR.
+                        {{ hub ? 'Approve sign-in on vrchat.com.' : 'Stay here to approve sign-in.' }}
                         Keep this QR private. Anyone with it on this network can read and add records until you stop.
                     </p>
                     <input
@@ -67,6 +98,9 @@
     const addresses = ref([]);
     const address = ref('');
     const code = ref('');
+    const serverCode = ref('');
+    const hub = ref(false);
+    const conflicts = ref([]);
     const login = ref('');
     const qr = ref('');
     const error = ref('');
@@ -81,6 +115,8 @@
         address.value =
             info.code?.split('|')[1] || (info.addresses.includes(address.value) ? address.value : info.addresses[0]);
         status.value = info.status;
+        hub.value = !!info.hub;
+        conflicts.value = info.conflicts || [];
         const changed = code.value !== (info.code || '');
         code.value = info.code || '';
         login.value = info.login || '';
@@ -88,6 +124,31 @@
         if (!code.value) qr.value = '';
         else if (changed || !qr.value) qr.value = await QRCode.toDataURL(code.value, { width: 560 });
     }
+
+    async function connectHub() {
+        busy.value = true;
+        error.value = '';
+        try {
+            if (!(await AppApi.ConnectSyncHub(serverCode.value, user.currentUser.id))) {
+                error.value = 'Use the Docker pairing code for your current VRChat account.';
+                return;
+            }
+            serverCode.value = '';
+            show.value = false;
+        } finally {
+            busy.value = false;
+            await refresh();
+        }
+    }
+
+    async function forgetHub() {
+        await AppApi.ForgetSyncHub(user.currentUser.id);
+        show.value = false;
+        await refresh();
+    }
+
+    const syncNow = () => AppApi.SyncHubNow();
+    const resolve = (item, keepPc) => AppApi.ResolveHubMemo(item.Kind, item.Id, keepPc);
 
     async function resolveLogin(approve) {
         const userCode = login.value;

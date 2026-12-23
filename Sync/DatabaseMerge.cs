@@ -17,7 +17,7 @@ namespace VRCX.Sync;
 internal sealed class DatabaseMerge
 {
     private sealed record Table(string Name, string Columns, string? Match = null, bool Incremental = true,
-        string? Update = null);
+        string? Update = null, bool UploadOnly = false);
     private const int PageSize = 512;
     private const int MaxChars = 450000;
     private readonly DbConnection db;
@@ -32,7 +32,7 @@ internal sealed class DatabaseMerge
         return char.IsDigit(prefix[0]) ? "_" + prefix : prefix;
     }
 
-    internal DatabaseMerge(DbConnection connection, string account)
+    internal DatabaseMerge(DbConnection connection, string account, bool desktop = false)
     {
         db = connection;
         var p = Prefix(account) + "_";
@@ -63,6 +63,15 @@ internal sealed class DatabaseMerge
             new("favorite_world", "created_at,world_id,group_name", "world_id,group_name", false),
             new("favorite_avatar", "created_at,avatar_id,group_name", "avatar_id,group_name", false),
             new("avatar_tags", "avatar_id,tag,color", Incremental: false)
+        ];
+        // Only the PC sends a directory for the offline library. Never write
+        // cached names or notes into a client's live VRChat relationship state.
+        if (desktop) tables = [..tables,
+            new(p+"friend_log_current", "user_id,display_name,trust_level,friend_number", Incremental: false,
+                Update: "display_name=excluded.display_name,trust_level=excluded.trust_level,friend_number=excluded.friend_number",
+                UploadOnly: true),
+            new(p+"notes", "user_id,display_name,note,created_at", Incremental: false,
+                Update: "display_name=excluded.display_name,note=excluded.note,created_at=excluded.created_at", UploadOnly: true)
         ];
     }
 
@@ -192,6 +201,7 @@ internal sealed class DatabaseMerge
                 await Send(stream, upload, ct);
                 var download = await Receive(stream, ct);
                 if (download.After != upload.Cursor || download.Cursor < received) throw new InvalidDataException();
+                if (table.UploadOnly && (download.Rows.Count != 0 || download.More)) throw new InvalidDataException();
                 Apply(table, download, ct, peer, upload.Cursor);
                 if (!download.More && !upload.More) break;
                 uploading = upload.More;
@@ -212,7 +222,7 @@ internal sealed class DatabaseMerge
             {
                 timeout.CancelAfter(TimeSpan.FromSeconds(30));
                 var upload = await Receive(stream, ct);
-                var download = downloading ? Read(table, upload.After, upload.Cursor, ct)
+                var download = downloading && !table.UploadOnly ? Read(table, upload.After, upload.Cursor, ct)
                     : new MergePage(table.Name, upload.After, upload.Cursor, false, []);
                 Apply(table, upload, ct);
                 await Send(stream, download, ct);
