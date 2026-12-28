@@ -136,7 +136,7 @@ vi.mock('../../../components/ui/toggle', () => ({
 }));
 
 vi.mock('../../../components/ui/input-group', () => ({
-    InputGroupField: {
+    InputGroupSearch: {
         props: ['modelValue'],
         emits: ['update:modelValue', 'change', 'keyup.enter'],
         template:
