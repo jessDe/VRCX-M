@@ -1,5 +1,7 @@
 # Sync with VRCX Mobile
 
+When a paired Docker server confirms that live and profile tracking are running, it records the Feed. Clients show live previews and notifications, then refresh from the server at the next sync. Each client resumes recording after a failed sync, a report that tracking stopped, or roughly two and a half minutes without confirmation. During that interval an outage can leave a gap. Direct PC pairing and older servers keep client recording enabled. Game logs, memos, favorites and other sync data are unaffected.
+
 After the first database sync, matching Feed observations from the same user within two seconds are treated as one event. An intervening state change starts a new event. Existing history is left intact. Update all connected clients and the server to apply the rule on each device.
 
 Build the desktop app from the **PC** branch using the usual VRCX build process. Build the companion from the **Mobile** branch using its Mobile/README.md. Use matching versions of both apps.

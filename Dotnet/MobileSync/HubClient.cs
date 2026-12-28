@@ -22,6 +22,9 @@ internal sealed class HubClient : IDisposable
     internal readonly string Code;
     internal readonly ConcurrentDictionary<string, bool> Changed = new();
     internal volatile string Status = "Connecting to server";
+    private long feedUntil;
+    internal string? FeedOwner => Interlocked.Read(ref feedUntil) > DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+        ? peer.Account : null;
     internal volatile Conflict[] Conflicts = [];
     private readonly ConcurrentDictionary<Conflict, bool> decisions = new();
 
@@ -58,10 +61,11 @@ internal sealed class HubClient : IDisposable
             {
                 Status = "Merging with server";
                 await Sync(stop.Token);
-                Status = $"Server synced at {DateTime.Now:T}";
+                Status = $"Server synced at {DateTime.Now:T}. Feed recorded by {(FeedOwner == null ? "this PC" : "Docker")}.";
             }
             catch (Exception) when (!stop.IsCancellationRequested)
             {
+                Interlocked.Exchange(ref feedUntil, 0);
                 Status = "Server sync failed. Check the pairing and network. Retrying in two minutes.";
             }
             catch (Exception) { return; }
@@ -106,9 +110,11 @@ internal sealed class HubClient : IDisposable
         Library result = Library.Empty;
         var batches = upload.Chunk(Protocol.MaxEdits).DefaultIfEmpty(Array.Empty<Edit>());
         bool first = true;
+        long confirmedUntil = 0;
         foreach (var batch in batches)
         {
             result = await peer.SyncAsync(Library.Empty with { Pending = [..batch] }, ct, first ? db : null, first);
+            if (first) confirmedUntil = result.FeedUntil;
             first = false;
         }
         ct.ThrowIfCancellationRequested();
@@ -147,6 +153,7 @@ internal sealed class HubClient : IDisposable
             if (k.Kind == "Friend") Changed[k.Id] = true;
         }
         tx.Commit();
+        Interlocked.Exchange(ref feedUntil, confirmedUntil);
         Conflicts = conflicts.ToArray();
         decisions.Clear();
         Changed["@history"] = true;

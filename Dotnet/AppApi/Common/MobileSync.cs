@@ -49,8 +49,9 @@ public partial class AppApi
         {
             var changes = server?.Changed ?? hub?.Changed;
             if (changes == null) return "[]";
-            var ids = changes.Keys;
+            var ids = changes.Keys.ToList();
             foreach (var id in ids) changes.TryRemove(id, out _);
+            if (hub?.FeedOwner is { } account) ids.Add("@feed:" + account);
             return JsonSerializer.Serialize(ids);
         }
     }

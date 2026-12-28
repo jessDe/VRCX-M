@@ -127,6 +127,7 @@ try
         VALUES ('2026-12-23T15:12:28.717Z','usr_near','Online','private');
         """);
     var merged = await client.SyncAsync(Library.Empty, default, phone);
+    Check(merged.FeedUntil == 0, "direct pairing never disables local Feed recording");
     Check(Count(db, "usr1_feed_online_offline WHERE user_id='usr_existing'") == 2, "existing Feed history untouched");
     Check(Count(db, "usr1_feed_online_offline WHERE user_id='usr_near'") == 1 &&
         Count(phone, "usr1_feed_online_offline WHERE user_id='usr_near'") == 1, "same login merges in both directions");
