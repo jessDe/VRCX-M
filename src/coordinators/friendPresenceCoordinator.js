@@ -18,13 +18,14 @@ import { watchState } from '../services/watchState';
  * @param {object} [options] Test seams.
  * @param {function} [options.now] Timestamp provider.
  * @param {function} [options.nowIso] ISO timestamp provider.
+ * @param {number} [options.offlineSince] Time the pending Offline transition started.
  */
 export async function runUpdateFriendDelayedCheckFlow(
     ctx,
     newState,
     location,
     $location_at,
-    { now = Date.now, nowIso = () => new Date().toJSON() } = {}
+    { now = Date.now, nowIso = () => new Date().toJSON(), offlineSince = undefined } = {}
 ) {
     const friendStore = useFriendStore();
     const feedStore = useFeedStore();
@@ -72,7 +73,7 @@ export async function runUpdateFriendDelayedCheckFlow(
             };
             notificationStore.queueFeedNoty(feed);
             sharedFeedStore.addEntry(feed);
-            const persistedFeed = await database.addOnlineOfflineToDatabase(feed);
+            const persistedFeed = await database.addOnlineOfflineToDatabase(feed, offlineSince);
             if (persistedFeed) {
                 feedStore.addFeedEntry(persistedFeed);
             }
@@ -277,7 +278,7 @@ export async function runPendingOfflineTickFlow({ now = Date.now, nowIso = () =>
                 pending.newState,
                 pending.previousLocation,
                 pending.previousLocationAt,
-                { now, nowIso }
+                { now, nowIso, offlineSince: pending.startTime }
             );
         }
     }
