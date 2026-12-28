@@ -49,10 +49,19 @@ internal sealed partial class MainPage : ContentPage
     {
         while (!ct.IsCancellationRequested)
         {
+            var nextSync = TimeSpan.FromMinutes(2);
             try
             {
                 var state = await PhoneStore.Synchronize(user, null, ct);
                 if (ct.IsCancellationRequested) return;
+                Emit("feedOwner", state.MergeEnabled && state.Library.Data.Account == user
+                    ? new System.Text.Json.Nodes.JsonObject { ["account"] = user, ["until"] = state.Library.FeedUntil }
+                    : null);
+                // A recent manual sync may have satisfied this refresh. Schedule
+                // the next check relative to that response, not the page opening.
+                var age = DateTimeOffset.UtcNow - state.Library.Updated;
+                if (state.Library.Data.FeedTracking && age > TimeSpan.Zero && age < TimeSpan.FromMinutes(1))
+                    nextSync -= age;
                 if (state.MergeEnabled && state.Library.Data.Account == user && state.Library.Updated != displayedSync && mounted)
                 {
                     displayedSync = state.Library.Updated;
@@ -62,11 +71,15 @@ internal sealed partial class MainPage : ContentPage
                 foreach (var item in state.Library.Data.Entries)
                     if (state.Library.Data.Account == user && item.Kind == "Friend") known.TryAdd(item.Id, item.Name);
             }
-            catch (Exception) when (!ct.IsCancellationRequested) { tabs[4].Text = "PC !"; }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                Emit("feedOwner", null);
+                tabs[4].Text = "PC !";
+            }
             catch (Exception) { return; }
             Emit("sync", tabs[4].Text?[2..]);
             Emit("library", null);
-            try { await Task.Delay(TimeSpan.FromMinutes(2), ct); }
+            try { await Task.Delay(nextSync, ct); }
             catch (OperationCanceledException) { return; }
         }
     }
@@ -273,6 +286,7 @@ internal sealed partial class MainPage : ContentPage
     internal void Pause()
     {
         foreground = false;
+        Emit("feedOwner", null);
         PauseMonitoring();
         autoSync?.Cancel();
         pipeline?.Cancel();

@@ -19,10 +19,15 @@ internal record Request(string Token, string Account, List<Edit> Edits, string? 
     bool Desktop = false);
 internal record Handshake(string Account, string? Peer = null);
 internal record MergePage(string Table, long Cursor, long After, bool More, List<string?[]> Rows);
-internal record Snapshot(string Account, List<Entry> Entries, List<Activity> Recent);
+internal record Snapshot(string Account, List<Entry> Entries, List<Activity> Recent, bool FeedTracking = false);
 internal record Library(Snapshot Data, List<Edit> Pending, DateTimeOffset Updated)
 {
     internal static Library Empty => new(new("", [], []), [], default);
+
+    // Two-minute foreground sync plus a short allowance for a slow response.
+    // Use the client's receipt time, never a clock or duration supplied by a peer.
+    [JsonIgnore]
+    internal long FeedUntil => Data.FeedTracking ? Updated.AddSeconds(150).ToUnixTimeMilliseconds() : 0;
 
     // Keep unsent changes even if the PC removed a favorite or friend in the meantime.
     internal Library Merge(Snapshot next)

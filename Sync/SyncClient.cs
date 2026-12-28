@@ -88,6 +88,7 @@ internal record Pairing(IPAddress? Host, int Port, byte[] Pin, string Token, str
         var bytes = await Protocol.Read(tls, Protocol.MaxResponse, ct);
         var data = JsonSerializer.Deserialize(bytes, SyncJson.Default.Snapshot);
         if (data == null || data.Account != Account) throw new InvalidDataException("Unexpected sync account.");
-        return library.Merge(data);
+        // A direct PC pairing or a library-only refresh cannot take over Feed recording.
+        return library.Merge(data with { FeedTracking = IsServer && db != null && data.FeedTracking });
     }
 }

@@ -21,6 +21,7 @@ import { avatarRequest, queryRequest, userRequest } from '../api';
 import { processBulk, request } from '../services/request';
 import { AppDebug } from '../services/appConfig';
 import { database } from '../services/database';
+import { serverRecordsFeed } from '../services/feedRecorder';
 import { patchUserFromEvent } from '../queries';
 import { watchState } from '../services/watchState';
 import { applyAvatar, showAvatarDialog } from './avatarCoordinator';
@@ -648,7 +649,7 @@ function onPlayerTraveling(ref) {
  * @param {object} props
  */
 async function handleUserUpdate(ref, props) {
-    refreshStaleUserProfile(ref.id);
+    if (!serverRecordsFeed(useUserStore().currentUser.id)) refreshStaleUserProfile(ref.id);
     await runHandleUserUpdateFlow(ref, props);
 }
 

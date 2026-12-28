@@ -22,6 +22,8 @@ The [device flow](https://next.vrchat.community/reference/create-device-code) ke
 
 ## On your phone
 
+When a paired Docker server confirms that live and profile tracking are running, it records the Feed. Clients show live previews and notifications, then refresh from the server at the next sync. Each client resumes recording after a failed sync, a report that tracking stopped, or roughly two and a half minutes without confirmation. During that interval an outage can leave a gap. Direct PC pairing and older servers keep client recording enabled. Game logs, memos, favorites and other sync data are unaffected.
+
 **Friends** shows the PC friends sidebar. Use **Feed**, **Search**, and **Notification** for the corresponding PC views. **More** opens the other available views, including friend locations, instances, favorites, friend list and history, moderation, avatars, charts and settings. Tap your display name for your profile. Swipe wide tables and tab strips horizontally.
 
 Choose **More → New Dashboard** to build a dashboard. Tap the pencil in its header to edit it again. Under **More → Settings → Interface**, select the PC theme, font and language.

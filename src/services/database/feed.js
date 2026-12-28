@@ -1,4 +1,5 @@
 import { dbVars } from '../database';
+import { serverRecordsFeed } from '../feedRecorder.js';
 
 import { parseBioLinks } from './userProfile.js';
 import sqliteService from '../sqlite.js';
@@ -21,8 +22,14 @@ function buildUserIdQuery(vipList, excludeList) {
     return { userQuery, userArgs };
 }
 
+// Keep live rows visible until the next merge replaces the view with the
+// server's persisted records. These IDs never enter SQLite or the sync stream.
+let previewId = 0;
+const preview = (entry) => ({ ...entry, rowId: `live-${++previewId}` });
+
 const feed = {
     async addGPSToDatabase(entry) {
+        if (serverRecordsFeed(dbVars.userId)) return preview(entry);
         const rowId = await sqliteService.executeInsert(
             `INSERT OR IGNORE INTO ${dbVars.userPrefix}_feed_gps (created_at, user_id, display_name, location, world_name, previous_location, time, group_name) VALUES (@created_at, @user_id, @display_name, @location, @world_name, @previous_location, @time, @group_name)`,
             {
@@ -40,6 +47,7 @@ const feed = {
     },
 
     async addStatusToDatabase(entry) {
+        if (serverRecordsFeed(dbVars.userId)) return preview(entry);
         const rowId = await sqliteService.executeInsert(
             `INSERT OR IGNORE INTO ${dbVars.userPrefix}_feed_status (created_at, user_id, display_name, status, status_description, previous_status, previous_status_description) VALUES (@created_at, @user_id, @display_name, @status, @status_description, @previous_status, @previous_status_description)`,
             {
@@ -56,6 +64,7 @@ const feed = {
     },
 
     async addBioToDatabase(entry) {
+        if (serverRecordsFeed(dbVars.userId)) return preview(entry);
         const rowId = await sqliteService.executeInsert(
             `INSERT OR IGNORE INTO ${dbVars.userPrefix}_feed_bio (created_at, user_id, display_name, bio, previous_bio, bio_links, previous_bio_links) VALUES (@created_at, @user_id, @display_name, @bio, @previous_bio, @bio_links, @previous_bio_links)`,
             {
@@ -72,6 +81,7 @@ const feed = {
     },
 
     async addAvatarToDatabase(entry) {
+        if (serverRecordsFeed(dbVars.userId)) return preview(entry);
         const rowId = await sqliteService.executeInsert(
             `INSERT OR IGNORE INTO ${dbVars.userPrefix}_feed_avatar (created_at, user_id, display_name, owner_id, avatar_name, current_avatar_image_url, current_avatar_thumbnail_image_url, previous_current_avatar_image_url, previous_current_avatar_thumbnail_image_url) VALUES (@created_at, @user_id, @display_name, @owner_id, @avatar_name, @current_avatar_image_url, @current_avatar_thumbnail_image_url, @previous_current_avatar_image_url, @previous_current_avatar_thumbnail_image_url)`,
             {
@@ -110,6 +120,7 @@ const feed = {
     },
 
     async addOnlineOfflineToDatabase(entry) {
+        if (serverRecordsFeed(dbVars.userId)) return preview(entry);
         const rowId = await sqliteService.executeInsert(
             `INSERT OR IGNORE INTO ${dbVars.userPrefix}_feed_online_offline (created_at, user_id, display_name, type, location, world_name, time, group_name) VALUES (@created_at, @user_id, @display_name, @type, @location, @world_name, @time, @group_name)`,
             {

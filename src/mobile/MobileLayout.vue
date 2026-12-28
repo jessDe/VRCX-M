@@ -83,6 +83,7 @@
     import { useLaunchStore } from '@/stores/launch';
     import { useDashboardStore } from '@/stores/dashboard';
     import { refreshMergedData } from '@/coordinators/refreshMergedData';
+    import { setFeedRecorder } from '@/services/feedRecorder';
     import { showUserDialog } from '@/coordinators/userCoordinator';
     import { wsState } from '@/services/websocket';
     import Sidebar from '@/views/Sidebar/Sidebar.vue';
@@ -143,6 +144,7 @@
         sync.value = detail;
     });
     useEventListener(window, 'vrcx:merged', refreshMergedData);
+    useEventListener(window, 'vrcx:feedOwner', ({ detail }) => setFeedRecorder(detail?.account, detail?.until));
     useEventListener(window, 'vrcx:back', () => {
         if (document.querySelector('[role=dialog], [role=menu], [role=alertdialog]')) {
             document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

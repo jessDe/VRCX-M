@@ -1,6 +1,7 @@
 using VRCX.Mobile.VRChat;
 using VRCX.Sync;
 using VRCX.Mobile;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 static void Check(bool success, string name)
@@ -83,6 +84,8 @@ Check(completed.Players.Count == 2 && completed.Players.Last().Duration == 60000
 
 using (var db = new ClientDatabase(":memory:"))
 {
+    var legacy = JsonSerializer.Deserialize("""{"Account":"usr_1","Entries":[],"Recent":[]}""", SyncJson.Default.Snapshot);
+    Check(legacy is { FeedTracking: false }, "older servers keep local Feed recording enabled");
     await db.Execute("ExecuteNonQuery", "CREATE TABLE gamelog_location (id INTEGER PRIMARY KEY, created_at TEXT, location TEXT, world_id TEXT, world_name TEXT, time INTEGER, group_name TEXT, UNIQUE(created_at, location))", null, default);
     await db.Execute("ExecuteNonQuery", "CREATE TABLE gamelog_join_leave (id INTEGER PRIMARY KEY, created_at TEXT, type TEXT, display_name TEXT, location TEXT, user_id TEXT, time INTEGER, UNIQUE(created_at, type, display_name))", null, default);
     Check(await db.Import(snapshot, default) == 2 && await db.Import(completed, default) == 2 &&
