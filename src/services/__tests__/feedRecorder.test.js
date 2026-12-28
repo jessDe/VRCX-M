@@ -4,7 +4,7 @@ import { feed } from '../database/feed';
 import sqliteService from '../sqlite';
 
 vi.mock('../database', () => ({ dbVars: { userId: 'usr_self', userPrefix: 'usrself' } }));
-vi.mock('../sqlite', () => ({ default: { executeInsert: vi.fn().mockResolvedValue(42) } }));
+vi.mock('../sqlite', () => ({ default: { execute: vi.fn(), executeInsert: vi.fn().mockResolvedValue(42) } }));
 
 afterEach(() => {
     setFeedRecorder();
@@ -36,4 +36,23 @@ test('live previews skip local Feed inserts until Docker stops tracking', async 
     setFeedRecorder();
     expect((await feed.addOnlineOfflineToDatabase({ ...sample, type: 'Online' })).rowId).toBe(42);
     expect(sqliteService.executeInsert).toHaveBeenCalledTimes(1);
+});
+
+test('a synced Offline during the delay suppresses the preview and fallback insert until another Online', async () => {
+    const since = Date.parse('2026-12-23T15:12:28.186Z');
+    const entry = { userId: 'usr_friend', type: 'Offline', created_at: new Date(since + 170000).toISOString() };
+    const record = () => feed.addOnlineOfflineToDatabase(entry, since);
+    sqliteService.execute.mockImplementationOnce((read) => read(['Offline']));
+    setFeedRecorder('usr_self', Date.now() + 10000);
+    expect(await record()).toBeUndefined();
+    expect(sqliteService.execute).toHaveBeenCalledWith(expect.any(Function), expect.stringContaining('LIMIT 1'), {
+        '@user_id': 'usr_friend',
+        '@since': '2026-12-23T15:12:26.186Z'
+    });
+    setFeedRecorder();
+    sqliteService.execute.mockImplementationOnce((read) => read(['Offline']));
+    expect(await record()).toBeUndefined();
+    expect(sqliteService.executeInsert).not.toHaveBeenCalled();
+    sqliteService.execute.mockImplementationOnce((read) => read(['Online']));
+    expect((await record()).rowId).toBe(42);
 });

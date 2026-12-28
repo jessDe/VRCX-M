@@ -119,7 +119,22 @@ const feed = {
         }
     },
 
-    async addOnlineOfflineToDatabase(entry) {
+    async addOnlineOfflineToDatabase(entry, offlineSince = undefined) {
+        // Docker may have synced the transition during the client's Offline delay.
+        // Check before both preview and fallback. An intervening Online is a new session.
+        if (entry.type === 'Offline' && Number.isFinite(offlineSince)) {
+            let latest;
+            await sqliteService.execute(
+                (row) => {
+                    latest = row[0];
+                },
+                `SELECT type FROM ${dbVars.userPrefix}_feed_online_offline
+                 WHERE user_id = @user_id AND created_at >= @since
+                 ORDER BY created_at DESC, id DESC LIMIT 1`,
+                { '@user_id': entry.userId, '@since': new Date(offlineSince - 2000).toISOString() }
+            );
+            if (latest === 'Offline') return;
+        }
         if (serverRecordsFeed(dbVars.userId)) return preview(entry);
         const rowId = await sqliteService.executeInsert(
             `INSERT OR IGNORE INTO ${dbVars.userPrefix}_feed_online_offline (created_at, user_id, display_name, type, location, world_name, time, group_name) VALUES (@created_at, @user_id, @display_name, @type, @location, @world_name, @time, @group_name)`,
