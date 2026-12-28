@@ -26,6 +26,7 @@ internal sealed class SyncServer : IDisposable
     internal string Code { get; }
     internal Task Completion { get; }
     private readonly bool headless;
+    internal Func<bool>? IsFeedTracking { get; init; }
     internal volatile string Status = "Waiting for phone";
     private readonly object loginLock = new();
     private string? pending;
@@ -160,6 +161,8 @@ internal sealed class SyncServer : IDisposable
                 timeout.CancelAfter(TimeSpan.FromSeconds(25));
             }
             var data = database.Exchange(request.Edits, ct);
+            if (headless && request.Merge && IsFeedTracking?.Invoke() == true)
+                data = data with { FeedTracking = true };
             foreach (var edit in request.Edits)
                 if (!headless && edit.Kind == "Friend") Changed[edit.Id] = true;
             await Protocol.Write(tls, JsonSerializer.SerializeToUtf8Bytes(data, SyncJson.Default.Snapshot),

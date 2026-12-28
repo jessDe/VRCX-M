@@ -81,6 +81,8 @@ History is additive and uses the existing record keys. Most deletions do not pro
 
 ## Optional always-on tracking
 
+When a paired Docker server confirms that live and profile tracking are running, it records the Feed. Clients show live previews and notifications, then refresh from the server at the next sync. Each client resumes recording after a failed sync, a report that tracking stopped, or roughly two and a half minutes without confirmation. During that interval an outage can leave a gap. Direct PC pairing and older servers keep client recording enabled. Game logs, memos, favorites and other sync data are unaffected.
+
 With `VRCX_TRACKING=true`, recreate the service if the setting changed. Authorize the tracker separately from your phone or desktop. First [sign in to VRChat](https://vrchat.com/home/login) in the browser you will use for approval.
 
 ```sh

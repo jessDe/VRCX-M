@@ -148,7 +148,7 @@ internal static class TestFeed
         Console.WriteLine("Passed two-second Feed boundaries and rapid changes on all Feed tables");
 
         using var server = new SyncServer(IPAddress.Loopback, 0, state.Account, state.Connection,
-            state.Certificate(), state.Read("token"), state.Host);
+            state.Certificate(), state.Read("token"), state.Host) { IsFeedTracking = () => tracker.RecordingFeed };
         var peer = Pairing.Parse(server.Code) with { Host = IPAddress.Loopback };
         void ObserveLogin(SqliteConnection connection, string fraction)
         {
@@ -172,9 +172,17 @@ internal static class TestFeed
                 using var replica = new SqliteConnection(client.Connection);
                 replica.Open();
                 ObserveLogin(replica, desktop ? "186" : "717");
-                for (int pass = 0; pass < 2; ++pass)
+                tracker.Status = "connected";
+                tracker.Profiles.Status = "running";
+                if ((await peer.SyncAsync(Library.Empty, timeout.Token)).Data.FeedTracking)
+                    throw new Exception("Library-only sync delegated recording");
+                for (int pass = 0; pass < 3; ++pass)
                 {
-                    await peer.SyncAsync(Library.Empty, timeout.Token, replica, desktop);
+                    tracker.Status = pass == 1 ? "reconnecting" : "connected";
+                    tracker.Profiles.Status = pass == 2 ? "rate limited, retrying" : "running";
+                    var result = await peer.SyncAsync(Library.Empty, timeout.Token, replica, desktop);
+                    if (result.Data.FeedTracking != (pass == 0) || (result.FeedUntil > 0) != (pass == 0))
+                        throw new Exception("Feed recording did not follow tracker health");
                     Count(replica, "usr1_feed_online_offline WHERE user_id='usr_near'", 1);
                     Count(db, "usr1_feed_online_offline WHERE user_id='usr_near'", 1);
                     Count(replica, "usr1_feed_avatar", 4);

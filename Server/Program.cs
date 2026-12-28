@@ -51,11 +51,14 @@ try
         default: throw new InvalidDataException("Use serve, pair, pair-image, code, rotate, login, logout, status or health.");
     }
     state.Initialize();
+    var tracker = new Tracker(state);
     using var server = new SyncServer(state.Domain == null ? IPAddress.Any : null, State.Port, state.Account, state.Connection,
-        state.Certificate(), state.Read("token"), state.Host);
+        state.Certificate(), state.Read("token"), state.Host)
+    {
+        IsFeedTracking = () => tracking && tracker.RecordingFeed
+    };
     var listener = state.Domain == null ? server.Completion : Tunnel.Run(state.Domain, server, ct);
     Console.WriteLine("VRCX sync ready. Run the pair command privately to connect devices.");
-    var tracker = new Tracker(state);
     var background = tracking ? tracker.Run(ct) : Task.CompletedTask;
     try
     {

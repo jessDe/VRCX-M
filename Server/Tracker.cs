@@ -9,6 +9,7 @@ internal sealed class Tracker(State state)
 {
     internal volatile string Status = "disabled";
     internal readonly ProfileFeed Profiles = new(state);
+    internal bool RecordingFeed => Status == "connected" && Profiles.Status == "running";
     private const string Session = "tracking.session";
 
     internal static async Task Login(State state, CancellationToken ct)
