@@ -17,12 +17,20 @@ internal sealed class State(string root, string account, IPAddress host, string?
         { DataSource = Path.Combine(root, "vrcx.sqlite"), DefaultTimeout = 8 }.ToString();
     internal string FilePath(string name) => Path.Combine(root, name);
     internal string? Read(string name) => File.Exists(FilePath(name)) ? File.ReadAllText(FilePath(name)).Trim() : null;
-    internal void Save(string name, string text)
+    internal void Save(string name, string text, bool overwrite = true)
     {
         var temp = FilePath(name + "." + Guid.NewGuid().ToString("N"));
-        File.WriteAllText(temp, text);
-        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        File.Move(temp, FilePath(name), true);
+        try
+        {
+            File.WriteAllText(temp, text);
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            File.Move(temp, FilePath(name), overwrite);
+        }
+        catch
+        {
+            File.Delete(temp);
+            throw;
+        }
     }
 
     internal static State Load()

@@ -45,6 +45,8 @@ internal sealed record DeviceCode(string Secret, string Code, DateTimeOffset Exp
     }
 }
 
+internal enum LoginFactor { Email, Authenticator }
+
 internal sealed class Api : IDisposable
 {
     private static readonly Uri Root = new("https://api.vrchat.cloud/api/1/");
@@ -87,13 +89,17 @@ internal sealed class Api : IDisposable
         return value;
     }
 
-    internal async Task<JsonNode> Send(string path, string method = "GET", JsonObject? body = null,
-        CancellationToken ct = default)
+    internal Task<JsonNode> Send(string path, string method = "GET", JsonObject? body = null,
+        CancellationToken ct = default) => SendRequest(path, method, body, ct);
+
+    private async Task<JsonNode> SendRequest(string path, string method, JsonObject? body, CancellationToken ct,
+        AuthenticationHeaderValue? login = null)
     {
         var uri = new Uri(Root, path);
         if (!Root.IsBaseOf(uri) || uri.UserInfo.Length != 0) throw new InvalidOperationException();
         if (DateTime.UtcNow.Ticks < Interlocked.Read(ref retryAfter)) throw new ApiError(429, "VRChat is limiting requests. Try again shortly.");
         using var request = new HttpRequestMessage(new HttpMethod(method), uri);
+        request.Headers.Authorization = login;
         if (method != "GET")
             request.Content = new StringContent(body?.ToJsonString() ?? "{}", Encoding.UTF8, "application/json");
         using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
@@ -110,6 +116,9 @@ internal sealed class Api : IDisposable
                 DateTimeOffset.UtcNow.Add(response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(1))).UtcTicks);
             throw new ApiError(status, status switch
             {
+                401 or 403 when login != null => "VRChat declined sign-in. Check your username and password.",
+                400 or 401 or 403 when path.StartsWith("auth/twofactorauth/") =>
+                    "VRChat rejected the one-time code. Run login again with a fresh code.",
                 401 => "Your VRChat session has expired. Sign in again.",
                 403 => "You don’t have permission for this action.",
                 404 => "This item is no longer available.",
@@ -121,6 +130,42 @@ internal sealed class Api : IDisposable
         if (string.IsNullOrWhiteSpace(raw)) return new JsonObject();
         try { return JsonNode.Parse(raw) ?? new JsonObject(); }
         catch (JsonException) when (method != "GET" && !raw.TrimStart().StartsWith('<')) { return new JsonObject(); }
+    }
+
+    internal Task LoginWithPassword(string username, string password, Func<LoginFactor, string> readCode, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(username) || password.Length == 0)
+            throw new InvalidDataException("A VRChat username and password are required.");
+        // Scope Basic credentials to this one request. Verification and subsequent
+        // requests use the session cookie, including any rotation during 2FA.
+        var credentials = Uri.EscapeDataString(username) + ":" + Uri.EscapeDataString(password);
+        var header = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.ASCII.GetBytes(credentials)));
+        return FinishLogin(SendRequest("auth/user", "GET", null, ct, header), readCode, ct);
+    }
+
+    private async Task FinishLogin(Task<JsonNode> signIn, Func<LoginFactor, string> readCode, CancellationToken ct)
+    {
+        var result = await signIn;
+        if (Session.Length == 0)
+            throw new ApiError(401, "VRChat did not return a session. Run login again.");
+        if (result["requiresTwoFactorAuth"] is not JsonArray { Count: > 0 } factors)
+        {
+            SetUser(result.AsObject());
+            return;
+        }
+
+        var factor = factors.Any(x => x?.ToString() == "emailOtp") ? LoginFactor.Email
+            : factors.Any(x => x?.ToString() == "totp") ? LoginFactor.Authenticator
+            : throw new ApiError(401, "This account needs another verification method. Run login-device.");
+        ct.ThrowIfCancellationRequested();
+        var code = readCode(factor).Trim();
+        if (code.Length != 6 || !code.All(char.IsAsciiDigit))
+            throw new InvalidDataException("Enter a six-digit one-time code. Run login again.");
+        var method = factor == LoginFactor.Email ? "emailotp" : "totp";
+        var check = await Send($"auth/twofactorauth/{method}/verify", "POST", new() { ["code"] = code }, ct);
+        if (check["verified"] is not JsonValue verified || !verified.TryGetValue<bool>(out var ok) || !ok)
+            throw new ApiError(401, "VRChat did not verify the one-time code. Run login again with a fresh code.");
+        await RefreshMe(ct);
     }
 
     internal async Task<DeviceCode> StartLogin(CancellationToken ct)
@@ -169,7 +214,7 @@ internal sealed class Api : IDisposable
 
     private void SetUser(JsonObject user)
     {
-        if (user.Text("id").Length == 0)
+        if (user.Text("id").Length == 0 || user["requiresTwoFactorAuth"] is JsonArray { Count: > 0 })
             throw new ApiError(401, "VRChat did not return a signed-in profile. Please sign in again.");
         if (Session.Length == 0)
             throw new ApiError(401, "VRChat cleared the session during account verification. Please sign in again.");

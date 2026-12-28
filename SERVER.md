@@ -65,7 +65,7 @@ If the terminal QR is hard to scan, the **Show server QR** button in a paired PC
 docker compose exec -T server dotnet VRCX.Server.dll pair-image > pairing.html
 ```
 
-The HTML contains a private pairing image and works offline. Scan it with VRCX Mobile, then delete the file. Anyone with a copy can access your synced data. Avoid shared or web-accessible folders and cloud photo backups. Keep this pairing QR separate from the temporary VRChat approval QR printed by `login`.
+The HTML contains a private pairing image and works offline. Scan it with VRCX Mobile, then delete the file. Anyone with a copy can access your synced data. Avoid shared or web-accessible folders and cloud photo backups. Keep this pairing QR separate from the temporary VRChat approval QR printed by `login-device`.
 
 Back up existing databases first. Use matching versions of the **PC** and **Mobile** branches. Avoid opening the same PC database with two VRCX processes.
 
@@ -83,7 +83,7 @@ History is additive and uses the existing record keys. Most deletions do not pro
 
 When a paired Docker server confirms that live and profile tracking are running, it records the Feed. Clients show live previews and notifications, then refresh from the server at the next sync. Each client resumes recording after a failed sync, a report that tracking stopped, or roughly two and a half minutes without confirmation. During that interval an outage can leave a gap. Direct PC pairing and older servers keep client recording enabled. Game logs, memos, favorites and other sync data are unaffected.
 
-With `VRCX_TRACKING=true`, recreate the service if the setting changed. Authorize the tracker separately from your phone or desktop. First [sign in to VRChat](https://vrchat.com/home/login) in the browser you will use for approval.
+Set `VRCX_TRACKING=true` in `.env`. For the first sign-in, run these commands from a private interactive terminal in the Compose directory on the Docker host. The server signs in to VRChat separately from your phone or desktop.
 
 ```sh
 docker compose up -d
@@ -91,7 +91,11 @@ docker compose exec server dotnet VRCX.Server.dll login
 docker compose exec server dotnet VRCX.Server.dll status
 ```
 
-Scan the login QR with your phone camera or paste the entire URL, including its query string, into that signed-in browser. Check the code and approve your own server. Leave the terminal open until it confirms authorization. If you land on the Hello page, finish signing in and reopen the full link in the same browser. Run the login command again for a fresh code if it expired. This temporary QR is separate from the server pairing QR.
+Enter your VRChat username and password. If prompted, enter the six-digit code from your authenticator app or email. The password and code stay hidden as you type. Enter them only at the prompts. Keep them out of command arguments, `.env` and Compose files. The `login` command requires an interactive terminal, so leave off `-T`.
+
+The server checks the signed-in user against `VRCX_ACCOUNT`. It saves only the session cookie in the data volume and reuses it across restarts. A working session from a previous version remains valid. If you see `waiting for login`, run `login`. If the session has expired, run `logout` followed by `login`. Wait a few seconds for the status to update. Signing in again leaves client pairing and history intact.
+
+For browser approval, use `docker compose exec server dotnet VRCX.Server.dll login-device`. First [sign in to VRChat](https://vrchat.com/home/login) in your browser. Open the full link in that same browser, check the code and approve your own server. Leave the terminal open until it confirms authorization.
 
 With tracking connected, Docker records the six client Feed categories even when both clients are closed. These are Online, Offline, GPS (shared locations), Status, Avatar and Bio. It also tracks friend additions and removals. Check for `VRChat tracking: connected` and `Profile tracking: running` in the status output.
 

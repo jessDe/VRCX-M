@@ -12,10 +12,31 @@ internal sealed class Tracker(State state)
     internal bool RecordingFeed => Status == "connected" && Profiles.Status == "running";
     private const string Session = "tracking.session";
 
-    internal static async Task Login(State state, CancellationToken ct)
+    internal static async Task Login(State state, bool useDevice, CancellationToken ct)
     {
-        if (state.Read(Session) != null) throw new InvalidDataException("Log out the existing tracker session first.");
+        if (state.Read(Session) != null)
+            throw new InvalidDataException("A tracking session is already saved. Check status or run logout before signing in again.");
         using var api = new Api();
+        if (useDevice) await LoginWithDevice(api, ct);
+        else await LoginPrompt.SignIn(api, ct);
+        await SaveLogin(state, api, ct);
+        Console.WriteLine("Tracking authorized. Check status in a few seconds.");
+    }
+
+    internal static async Task SaveLogin(State state, Api api, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (api.UserId != state.Account || api.Session.Length == 0)
+        {
+            try { await api.Send("logout", "PUT", ct: ct); }
+            catch (Exception) when (!ct.IsCancellationRequested) { }
+            throw new InvalidDataException("The signed-in account does not match VRCX_ACCOUNT. No session was saved.");
+        }
+        state.Save(Session, api.Session, overwrite: false);
+    }
+
+    private static async Task LoginWithDevice(Api api, CancellationToken ct)
+    {
         var device = await api.StartLogin(ct);
         Console.WriteLine("Sign in to your server account at https://vrchat.com/home/login in a browser first.");
         Console.WriteLine("Scan with your phone camera or copy the entire link into that same signed-in browser.");
@@ -29,20 +50,12 @@ internal sealed class Tracker(State state)
             await Task.Delay(TimeSpan.FromSeconds(interval), ct);
             try
             {
-                if (!await api.CheckLogin(device, ct)) continue;
-                if (api.UserId != state.Account)
-                {
-                    await api.Send("logout", "PUT", ct: ct);
-                    throw new InvalidDataException("That account does not match VRCX_ACCOUNT.");
-                }
-                state.Save(Session, api.Session);
-                Console.WriteLine("Tracking authorized. Check status in a few seconds.");
-                return;
+                if (await api.CheckLogin(device, ct)) return;
             }
             catch (ApiError ex) when (ex.Status == 429) { interval += 5; }
             catch (HttpRequestException) { Console.WriteLine("Waiting for VRChat to reconnect."); }
         }
-        throw new InvalidDataException("Device approval expired. Run login again.");
+        throw new InvalidDataException("Device approval expired. Run login-device again.");
     }
 
     internal static async Task Logout(State state, CancellationToken ct)

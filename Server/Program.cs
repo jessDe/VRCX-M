@@ -36,8 +36,10 @@ try
             Console.WriteLine("Restart the container to revoke old pairings, then pair both clients again.");
             return 0;
         case "login":
+        case "login-device":
+            if (args.Length != 1) throw new InvalidDataException("Enter credentials only at the interactive prompts.");
             if (!tracking) throw new InvalidDataException("Enable VRCX_TRACKING=true first.");
-            await Tracker.Login(state, ct);
+            await Tracker.Login(state, action == "login-device", ct);
             return 0;
         case "logout":
             await Tracker.Logout(state, ct);
@@ -48,7 +50,7 @@ try
             if (action == "status") Console.WriteLine(healthy ? state.Read("health") : "Server offline");
             return healthy ? 0 : 1;
         case "serve": break;
-        default: throw new InvalidDataException("Use serve, pair, pair-image, code, rotate, login, logout, status or health.");
+        default: throw new InvalidDataException("Use serve, pair, pair-image, code, rotate, login, login-device, logout, status or health.");
     }
     state.Initialize();
     var tracker = new Tracker(state);
@@ -79,6 +81,11 @@ try
         try { await Task.WhenAll(listener, background); } catch (OperationCanceledException) { }
     }
     return 0;
+}
+catch (OperationCanceledException) when (args.FirstOrDefault() is "login" or "login-device")
+{
+    Console.Error.WriteLine("Sign-in canceled or timed out.");
+    return 1;
 }
 catch (OperationCanceledException) { return 0; }
 catch (VRCX.Server.VRChat.ApiError ex) { Console.Error.WriteLine(ex.Message); return 1; }
