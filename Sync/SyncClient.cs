@@ -16,6 +16,11 @@ using System.Threading.Tasks;
 
 namespace VRCX.Sync;
 
+// Only the pinned server's handshake can establish that a pairing is sync-only.
+// An upstream HTTP 403 can be temporary even with a valid account pairing.
+internal sealed class PairingAccessException() : UnauthorizedAccessException(
+    "This pairing only syncs data. Scan a fresh Docker QR to enable VRChat access.");
+
 internal record Pairing(IPAddress? Host, int Port, byte[] Pin, string Token, string Account, bool SupportsMerge,
     bool IsServer = false, string? Domain = null)
 {
@@ -126,7 +131,7 @@ internal record Pairing(IPAddress? Host, int Port, byte[] Pin, string Token, str
                 var hello = JsonSerializer.Deserialize(await Protocol.Read(tls, 1024, ct).ConfigureAwait(false),
                     SyncJson.Default.Handshake);
                 if (hello?.Account == Account && hello.Peer == "sync-only")
-                    throw new UnauthorizedAccessException("Scan a fresh Docker QR to enable VRChat access.");
+                    throw new PairingAccessException();
                 if (hello?.Account != Account || hello.Peer != channel)
                     throw new InvalidDataException("Update the paired VRCX Docker server.");
             }
@@ -145,7 +150,7 @@ internal record Pairing(IPAddress? Host, int Port, byte[] Pin, string Token, str
     private static readonly ConditionalWeakTable<Pairing, Pool> Pools = new();
 
     internal async Task<ApiReply> CallAsync(string path, string method = "GET", string? body = null,
-        CancellationToken ct = default, string? contentType = null)
+        CancellationToken ct = default, string? contentType = null, bool throwOnSyncOnly = false)
     {
         if (!IsServer) throw new InvalidOperationException("Pair a Docker server first.");
         var pool = Pools.GetValue(this, static _ => new Pool());
@@ -188,7 +193,7 @@ internal record Pairing(IPAddress? Host, int Port, byte[] Pin, string Token, str
                 catch { link.Dispose(); throw; }
             }
         }
-        catch (UnauthorizedAccessException)
+        catch (PairingAccessException) when (!throwOnSyncOnly)
         {
             return new ApiReply(403, """{"error":{"message":"Scan a fresh Docker QR to enable VRChat access.","status_code":403}}""");
         }

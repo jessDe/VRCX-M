@@ -38,6 +38,7 @@ foreach (var failure in new[] { new Fixture { Checks = 1, MissingCookie = true }
     catch (ApiError e) { Check(e.Status == 401 && denied.UserId == "", "missing cookie or different profile fails closed"); }
 }
 await TestLogin.Run();
+await TestReconnect.Run();
 const string root = "https://api.vrchat.cloud/api/1/";
 Task<JsonObject> Request(string url) => RendererApi.Request(api, new() { ["url"] = url, ["method"] = "GET" }, default);
 var result = await Request(root + "auth/user/friends?n=50");

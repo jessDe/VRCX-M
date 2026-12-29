@@ -22,7 +22,7 @@ internal static class TestDocker
         listener.Start();
         var peer = new Pairing(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port,
             cert.GetCertHash(HashAlgorithmName.SHA256), new string('B', 64), "usr_demo", true, true);
-        async Task<SslStream> Connect(string channel)
+        async Task<SslStream> Connect(string channel, string? scope = null)
         {
             var socket = await listener.AcceptTcpClientAsync(ct);
             var tls = new SslStream(socket.GetStream());
@@ -30,7 +30,7 @@ internal static class TestDocker
             var hello = JsonSerializer.Deserialize(await Protocol.Read(tls, Protocol.MaxRequest, ct), SyncJson.Default.Request);
             if (hello?.Channel != channel || hello.Account != peer.Account || hello.Token != peer.Token)
                 throw new Exception("Invalid mobile handshake");
-            await Protocol.Write(tls, JsonSerializer.SerializeToUtf8Bytes(new Handshake(peer.Account, channel),
+            await Protocol.Write(tls, JsonSerializer.SerializeToUtf8Bytes(new Handshake(peer.Account, scope ?? channel),
                 SyncJson.Default.Handshake), 1024, ct);
             return tls;
         }
@@ -47,11 +47,18 @@ internal static class TestDocker
                 await Reply(tls, reply);
             }
             await Expect("GET", "auth/user", new(200, Fixture.Account));
+            await Expect("GET", "config", new(401, "{}"));
+            await Expect("GET", "auth/user/friends", new(401, "{}"));
             await Expect("GET", "users/usr_alex", new(200, Fixture.Person));
             await Expect("PUT", "users/usr_demo", new(200, Fixture.Account));
             await Expect("GET", "image/file_demo/1/128", new(200, "", "image/png", [1, 2, 3]));
             await Expect("GET", "auth/user", new(200, """{"id":"usr_other"}"""));
-            await Expect("GET", "auth/user", new(403, "{}"));
+            await Expect("GET", "auth/user", new(401, "{}"));
+            // Even the exact old error text relayed from upstream is not a pairing decision.
+            await Expect("GET", "auth/user", new(403, """{"error":{"message":"Scan a fresh Docker QR to enable VRChat access.","status_code":403}}"""));
+            await Expect("GET", "auth/user", new(503, "{}"));
+            await Expect("GET", "auth/user", new(200, Fixture.Account));
+            using var syncOnly = await Connect("api", "sync-only");
             using var events = await Connect("events");
             await Reply(events, new(200, """{"type":"friend-online","content":{"userId":"usr_alex"}}"""));
         }
@@ -60,6 +67,16 @@ internal static class TestDocker
         using var api = new Api(peer);
         await api.RefreshMe(ct);
         if (api.UserId != peer.Account || api.Session != "") throw new Exception("Unexpected local auth");
+        var boot = await RendererApi.Request(api, new() { ["url"] = "https://api.vrchat.cloud/api/1/config",
+            ["method"] = "GET", ["dockerStartup"] = true }, ct);
+        if (boot.Text("Item1") != "401") throw new Exception("Lost startup retry status");
+        try
+        {
+            await RendererApi.Request(api, new() { ["url"] = "https://api.vrchat.cloud/api/1/auth/user/friends",
+                ["method"] = "GET" }, ct);
+            throw new Exception("Did not request runtime reauthentication");
+        }
+        catch (ApiError ex) when (ex.Status == 401) { }
         var profile = await RendererApi.Request(api, new() { ["url"] = "https://api.vrchat.cloud/api/1/users/usr_alex",
             ["method"] = "GET" }, ct);
         if (profile.Text("Item1") != "200") throw new Exception("Renderer failed to use Docker");
@@ -68,8 +85,21 @@ internal static class TestDocker
         if (image.Mime != "image/png" || image.Data.Length != 3) throw new Exception("Docker image lost");
         try { await api.RefreshMe(ct); throw new Exception("Accepted mismatched profile"); }
         catch (ApiError ex) when (ex.Status == 401) { }
-        try { await api.RefreshMe(ct); throw new Exception("Accepted a sync-only pairing"); }
-        catch (ApiError ex) when (ex.Status == 403 && ex.Message.Contains("fresh Docker QR")) { }
+        var reconnect = new DockerReconnect();
+        var failures = new List<(int Status, int Seconds)>();
+        await reconnect.Run(api.RefreshMe, (failure, seconds) =>
+        {
+            if (failure == null) return;
+            if (failure is not ApiError ex || failure.Message.Contains("QR")) throw failure;
+            failures.Add((ex.Status, seconds));
+            reconnect.RetryNow();
+        }, ct);
+        if (!failures.SequenceEqual([(401, 2), (403, 4), (503, 8)])) throw new Exception("Unexpected retry sequence");
+        if (api.UserId != peer.Account || api.Session != "") throw new Exception("Failed to reuse Docker pairing");
+        // A separate pairing object opens a new connection and performs its own handshake.
+        using var old = new Api(peer with { });
+        try { await reconnect.Run(old.RefreshMe, (_, _) => { }, ct); throw new Exception("Accepted a sync-only pairing"); }
+        catch (PairingAccessException ex) when (ex.Message.Contains("fresh Docker QR")) { }
         using var stream = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var received = false;
         try
@@ -83,6 +113,6 @@ internal static class TestDocker
         listener.Stop();
         try { await api.RefreshMe(ct); throw new Exception("Direct fallback after Docker disconnect"); }
         catch (ApiError ex) when (ex.Status == 503) { }
-        Console.WriteLine("Passed Docker login, API reads and writes, image, live events, wrong account and offline failure");
+        Console.WriteLine("Passed Docker login, API, image, events, account mismatch, auth recovery, sync-only handshake and offline failure");
     }
 }

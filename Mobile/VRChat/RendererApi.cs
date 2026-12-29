@@ -32,7 +32,14 @@ internal static class RendererApi
                 throw new ApiError(401, "Session changed. Sign in again.");
             return new JsonObject { ["Item1"] = 200, ["Item2"] = data.ToJsonString() };
         }
-        catch (ApiError ex) when (ex.Status != 401) { return Error(ex.Status, ex.Message); }
+        // The mobile boot sequence retries these reads in place. Tearing down
+        // the view on every failure could restart the same boot indefinitely.
+        catch (ApiError ex) when (ex.Status != 401 ||
+            api.Server != null && method == "GET" && endpoint is ("config" or "auth/user/friends")
+                && options.Flag("dockerStartup"))
+        {
+            return Error(ex.Status, ex.Message);
+        }
     }
 
     private static JsonObject Error(int status, string message)

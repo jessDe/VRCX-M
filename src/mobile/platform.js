@@ -1,5 +1,37 @@
 import { defineAsyncComponent } from 'vue';
 
+import { watchState } from '../services/watchState';
+
+// The native profile check can succeed just before the tunnel drops. These
+// two startup reads otherwise leave the UI unmounted or trigger PC logout.
+async function request(call, serverAccount, options) {
+    const send = () => call('request', options);
+    if (!serverAccount || options.method !== 'GET') return send();
+    const path = new URL(options.url).pathname;
+    const loadingConfig = path === '/api/1/config' && !watchState.isLoggedIn;
+    const loadingFriends = path === '/api/1/auth/user/friends' && !watchState.isFriendsLoaded;
+    if (!loadingConfig && !loadingFriends) return send();
+
+    // Let this startup read finish in the same web view even on a 401.
+    // Other requests still return authentication failures to the native host.
+    const startupOptions = { ...options, dockerStartup: true };
+    let delay = 2000;
+    for (;;) {
+        try {
+            const reply = await call('request', startupOptions);
+            const status = reply.Item1;
+            if (status > 0 && status < 500 && ![401, 403, 408, 429].includes(status)) return reply;
+        } catch {
+            // A bridge timeout during sleep or a network switch is retryable too.
+        }
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        while (document.hidden) {
+            await new Promise((resolve) => document.addEventListener('visibilitychange', resolve, { once: true }));
+        }
+        delay = Math.min(delay * 2, 30000);
+    }
+}
+
 // WKWebView can deny localStorage on app: pages. Use the same account-scoped
 // SQLite connection that configRepository initializes before the stores run.
 export function appStorage(call) {
@@ -62,7 +94,7 @@ export function install(call, serverAccount) {
         VRCXStorage: storage,
         LogWatcher: { Get: () => [], GetLogLines: () => [] },
         WebApi: {
-            Execute: (options) => call('request', options),
+            Execute: (options) => request(call, serverAccount, options),
             GetCookies: () => '',
             ClearCookies: () => call('logout')
         },

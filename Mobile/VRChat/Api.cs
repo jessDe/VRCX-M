@@ -49,7 +49,7 @@ internal sealed record DeviceCode(string Secret, string Code, DateTimeOffset Exp
 internal sealed class Api : IDisposable
 {
     private static readonly Uri Root = new("https://api.vrchat.cloud/api/1/");
-    internal const string Agent = "VRCX-Mobile/1.4.0 (https://github.com/jessDe/VRCX-M)";
+    internal const string Agent = "VRCX-Mobile/1.4.1 (https://github.com/jessDe/VRCX-M)";
     internal Pairing? Server { get; }
     private readonly HttpClient http;
     private readonly CookieContainer cookies;
@@ -85,7 +85,7 @@ internal sealed class Api : IDisposable
             try
             {
                 var result = await server.CallAsync(request.RequestUri!.AbsoluteUri, request.Method.Method, body, ct,
-                    request.Content?.Headers.ContentType?.ToString());
+                    request.Content?.Headers.ContentType?.ToString(), throwOnSyncOnly: true);
                 var response = new HttpResponseMessage((HttpStatusCode)result.Status)
                 {
                     Content = result.Bytes is { Length: > 0 } bytes
@@ -96,9 +96,10 @@ internal sealed class Api : IDisposable
                     response.Content.Headers.ContentType = type;
                 return response;
             }
+            catch (PairingAccessException) { throw; }
             catch (Exception) when (!ct.IsCancellationRequested)
             {
-                throw new ApiError(503, "Unable to reach the paired Docker server. Check its address and update the server.");
+                throw new ApiError(503, "Can’t reach Docker. Check your connection and server availability.");
             }
         }
     }
@@ -160,9 +161,10 @@ internal sealed class Api : IDisposable
                 DateTimeOffset.UtcNow.Add(response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(1));
             throw new ApiError(status, status switch
             {
-                401 or 503 when Server != null => "Docker is not signed in to VRChat. Check the server's tracking login.",
+                401 when Server != null => "Docker needs a valid VRChat session. Check the server’s tracking login.",
+                503 when Server != null => "Docker can’t reach the VRChat account right now. Check the server’s tracking status.",
                 403 when Server != null && method == "GET" && path == "auth/user" =>
-                    "This pairing cannot access the VRChat account. Scan a fresh Docker QR.",
+                    "VRChat denied the profile request. Check the Docker server’s tracking login.",
                 401 => "Your VRChat session has expired. Sign in again.",
                 403 => "You don’t have permission for this action.",
                 404 => "This item is no longer available.",
@@ -219,13 +221,19 @@ internal sealed class Api : IDisposable
         await RefreshMe(ct);
     }
 
-    internal async Task RefreshMe(CancellationToken ct = default) =>
-        SetUser((await Send("auth/user", ct: ct)).AsObject());
+    internal async Task RefreshMe(CancellationToken ct = default)
+    {
+        var profile = await Send("auth/user", ct: ct);
+        if (profile is not JsonObject user)
+            throw new InvalidDataException("VRChat did not return a valid profile.");
+        SetUser(user);
+    }
 
     private void SetUser(JsonObject user)
     {
         if (user.Text("id").Length == 0)
-            throw new ApiError(401, "VRChat did not return a signed-in profile. Please sign in again.");
+            throw new ApiError(401, Server != null ? "Docker did not return a signed-in VRChat profile."
+                : "VRChat did not return a signed-in profile. Please sign in again.");
         if (Server != null && user.Text("id") != Server.Account)
             throw new ApiError(401, "The Docker profile does not match the paired account.");
         if (Server == null && Session.Length == 0)

@@ -8,9 +8,11 @@ internal sealed partial class MainPage : ContentPage
     private const string SessionKey = "vrcx.vrchat.auth";
     private Api? active;
     private CancellationTokenSource? login;
+    private DockerReconnect? reconnect;
     private CancellationTokenSource? pipeline;
     private CancellationTokenSource? autoSync;
     private bool foreground = true;
+    private bool visible = true;
     private bool started;
     private DateTimeOffset displayedSync;
     private bool dockerPaired;
@@ -27,6 +29,8 @@ internal sealed partial class MainPage : ContentPage
     protected override async void OnAppearing()
     {
         base.OnAppearing();
+        visible = true;
+        if (foreground) reconnect?.Resume();
         if (started) { StartAutoSync(); return; }
         started = true;
         await Restore();
@@ -34,6 +38,8 @@ internal sealed partial class MainPage : ContentPage
 
     protected override void OnDisappearing()
     {
+        visible = false;
+        reconnect?.Pause();
         autoSync?.Cancel();
         base.OnDisappearing();
     }
@@ -49,6 +55,7 @@ internal sealed partial class MainPage : ContentPage
 
     private async Task RefreshLibrary(string user, CancellationToken ct)
     {
+        var retrySeconds = 5;
         while (!ct.IsCancellationRequested)
         {
             var nextSync = TimeSpan.FromMinutes(2);
@@ -56,6 +63,7 @@ internal sealed partial class MainPage : ContentPage
             {
                 var state = await PhoneStore.Synchronize(user, null, ct);
                 if (ct.IsCancellationRequested) return;
+                retrySeconds = 5;
                 if (active?.Server != null && state.Library.Data.Account == user && renderer == null)
                     RefreshDockerActivity(state.Library.Data);
                 Emit("feedOwner", state.MergeEnabled && state.Library.Data.Account == user
@@ -79,6 +87,11 @@ internal sealed partial class MainPage : ContentPage
             {
                 Emit("feedOwner", null);
                 tabs[4].Text = "PC !";
+                if (active?.Server != null)
+                {
+                    nextSync = TimeSpan.FromSeconds(retrySeconds);
+                    retrySeconds = Math.Min(30, retrySeconds * 2);
+                }
             }
             catch (Exception) { return; }
             Emit("sync", tabs[4].Text?[2..]);
@@ -90,31 +103,34 @@ internal sealed partial class MainPage : ContentPage
 
     internal static string Explain(Exception ex) => ex switch
     {
-        ApiError or InvalidDataException => ex.Message,
+        ApiError or InvalidDataException or PairingAccessException => ex.Message,
         OperationCanceledException => "The request timed out. Try again.",
         HttpRequestException => "Couldn’t reach VRChat. Check your connection and try again.",
         _ => "Couldn’t complete this action. Please try again."
     };
 
-    private async Task Restore()
+    private async Task Restore(bool requireDocker = false)
     {
+        login?.Cancel();
         var cts = login = new();
         Api? api = null;
         try
         {
             var saved = await PhoneStore.Load();
+            cts.Token.ThrowIfCancellationRequested();
             dockerPaired = saved.Server != null;
             if (saved.Server is { } server)
             {
-                SecureStorage.Default.Remove(SessionKey);
                 PhoneStore.CheckAccount(saved, server.Account);
                 if (!saved.MergeEnabled) { Welcome(); return; }
                 api = new Api(server);
-                await api.RefreshMe(cts.Token);
+                await ConnectDocker(api, cts.Token);
             }
             else
             {
+                if (requireDocker) { Welcome(); return; }
                 var token = await SecureStorage.Default.GetAsync(SessionKey);
+                cts.Token.ThrowIfCancellationRequested();
                 if (string.IsNullOrEmpty(token)) { Welcome(); return; }
                 api = new Api();
                 await api.Restore(token, cts.Token);
@@ -126,8 +142,50 @@ internal sealed partial class MainPage : ContentPage
             if (ex is ApiError { Status: 401 }) SecureStorage.Default.Remove(SessionKey);
             Welcome(Explain(ex), !dockerPaired && ex is not ApiError { Status: 401 });
         }
-        catch (OperationCanceledException) { }
+        catch (Exception) when (cts.IsCancellationRequested) { }
         finally { if (active != api) api?.Dispose(); }
+    }
+
+    private async Task ConnectDocker(Api api, CancellationToken ct)
+    {
+        var pending = reconnect = new DockerReconnect();
+        if (!foreground || !visible) pending.Pause();
+        var message = Theme.Text("Connecting to Docker…", 15, Theme.Muted);
+        var retry = Theme.Action("Retry now", true);
+        var library = Theme.Action("Open PC library");
+        var cancel = Theme.Action("Cancel");
+        retry.Clicked += (_, _) => pending.RetryNow();
+        library.Clicked += async (_, _) =>
+        {
+            if (!ct.IsCancellationRequested && reconnect == pending)
+                await Navigation.PushAsync(new HomePage());
+        };
+        cancel.Clicked += (_, _) =>
+        {
+            if (!ct.IsCancellationRequested && reconnect == pending) Welcome();
+        };
+        var panel = new VerticalStackLayout
+        {
+            Padding = new Thickness(24, 42), Spacing = 16, MaximumWidthRequest = 460,
+            HorizontalOptions = LayoutOptions.Center,
+            Children = { Theme.Text("Connecting to Docker", 23, bold: true),
+                Theme.Text(api.Server!.Address), message, retry, library, cancel }
+        };
+        Content = new ScrollView { Content = panel };
+        try
+        {
+            await pending.Run(api.RefreshMe, (error, seconds) =>
+            {
+                retry.IsEnabled = error != null;
+                message.Text = error == null ? "Checking the VRChat session…"
+                    : $"{Explain(error)} Retrying automatically in {seconds} seconds.";
+            }, ct);
+            panel.IsEnabled = false;
+        }
+        finally
+        {
+            if (reconnect == pending) reconnect = null;
+        }
     }
 
     private void Welcome(string feedback = "", bool retry = false)
@@ -193,19 +251,22 @@ internal sealed partial class MainPage : ContentPage
 
     private async Task SignIn(string? pcCode = null)
     {
+        login?.Cancel();
         var cts = login = new();
         var ct = cts.Token;
         Api? api = null;
         try
         {
             var saved = await PhoneStore.Load();
+            ct.ThrowIfCancellationRequested();
             if (pcCode == null && saved.Server != null) pcCode = saved.Code;
             var pc = pcCode == null ? null : Pairing.Parse(pcCode);
             if (pc is { IsServer: true })
             {
                 PhoneStore.CheckAccount(saved, pc.Account);
                 api = new Api(pc);
-                await api.RefreshMe(ct);
+                await ConnectDocker(api, ct);
+                ct.ThrowIfCancellationRequested();
                 await PhoneStore.Remember(pcCode!, api.UserId, ct);
                 dockerPaired = true;
                 await Enter(api, ct);
@@ -285,6 +346,7 @@ internal sealed partial class MainPage : ContentPage
         {
             await DisplayAlertAsync("Temporary sign-in", "Secure storage is unavailable. You’ll need to sign in again next time.", "OK");
         }
+        ct.ThrowIfCancellationRequested();
         active = api;
         tabs[3].Text = "Inbox";
         tabs[4].Text = "PC";
@@ -292,19 +354,27 @@ internal sealed partial class MainPage : ContentPage
         feed.Clear();
         known.Clear();
         ShowSharedClient(api);
-        Resume();
+        if (foreground) Resume();
     }
 
     private async Task Logout(bool expired = false)
     {
         if (active is not { } api) return;
         if (!expired && !await DisplayAlertAsync("Sign out?", "Your PC library and unsent local memos stay on this phone.", "Sign out", "Cancel")) return;
+        if (active != api) return;
         StopSession();
         await Navigation.PopToRootAsync(false);
+        // A 401 belongs to the server's VRChat session. Only an explicit sign-out
+        // should persist a pause or stop auto-restore after the next app launch.
+        if (expired && api.Server != null)
+        {
+            api.Dispose();
+            await Restore(requireDocker: true);
+            return;
+        }
         var message = expired ? "Session expired. Please sign in again." : "";
         if (api.Server != null)
         {
-            if (expired) message = "Docker needs a valid VRChat session. Sign in on the server and reconnect.";
             try { await PhoneStore.PauseServer(api.UserId); }
             catch { message = "Could not save your sign-out. Check device storage."; }
         }
@@ -319,6 +389,7 @@ internal sealed partial class MainPage : ContentPage
 
     private void StopSession()
     {
+        login?.Cancel();
         active = null;
         connected = false;
         displayedSync = default;
@@ -351,6 +422,7 @@ internal sealed partial class MainPage : ContentPage
     internal void Pause()
     {
         foreground = false;
+        reconnect?.Pause();
         Emit("feedOwner", null);
         PauseMonitoring();
         autoSync?.Cancel();
@@ -360,6 +432,7 @@ internal sealed partial class MainPage : ContentPage
     internal void Resume()
     {
         foreground = true;
+        if (visible) reconnect?.Resume();
         StartMonitoring();
         if (active is not { } api) return;
         StartAutoSync();

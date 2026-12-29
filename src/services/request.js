@@ -129,7 +129,7 @@ export function request(endpoint, options) {
                     logWebRequest(tag, endpoint, `(${parsed.status})`, parsed.data);
                 }
             }
-            if (parsed.status === 403 && endpoint === 'config') {
+            if (parsed.status === 403 && endpoint === 'config' && !window.vrcxMobile?.serverAccount) {
                 modalStore.alert({
                     description: t('api.error.message.vpn_in_use'),
                     title: `403 ${t('api.error.message.login_error')}`

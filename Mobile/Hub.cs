@@ -79,10 +79,11 @@ internal sealed partial class MainPage
             if (action == "Use PC interface")
             {
                 loading?.Cancel();
-                try { await active.RefreshMe(); }
-                catch (ApiError ex) when (ex.Status == 401) { await Logout(true); return; }
+                var api = active;
+                try { await api.RefreshMe(); }
+                catch (ApiError ex) when (ex.Status == 401) { if (active == api) await Logout(true); return; }
                 catch (Exception ex) { summary.Text = Explain(ex); return; }
-                if (active != null) ShowSharedClient(active);
+                if (active == api) ShowSharedClient(api);
                 return;
             }
             if (action == "My profile") await Open(Row.From(Kind.Person, active.Me));
@@ -304,7 +305,9 @@ internal sealed partial class MainPage
                 if (!row.Id.StartsWith("usr_")) return;
                 row = row with { Kind = Kind.Person };
             }
-            var detail = new DetailPage(active, row, () => Logout(true), () => Load());
+            var api = active;
+            var detail = new DetailPage(api, row, () => active == api ? Logout(true) : Task.CompletedTask,
+                () => active == api ? Load() : Task.CompletedTask);
             await Navigation.PushAsync(detail);
         }
         finally { opening = false; }
@@ -327,7 +330,8 @@ internal sealed class Thumbnail(Func<Api?> current) : IValueConverter
                     : await Images.GetByteArrayAsync(uri, ct);
                 return new MemoryStream(bytes, writable: false);
             }
-            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or ApiError or ObjectDisposedException)
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or ApiError
+                or ObjectDisposedException or VRCX.Sync.PairingAccessException)
             {
                 return Stream.Null;
             }
