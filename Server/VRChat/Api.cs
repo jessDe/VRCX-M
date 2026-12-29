@@ -49,7 +49,7 @@ internal enum LoginFactor { Email, Authenticator }
 
 internal sealed class Api : IDisposable
 {
-    private static readonly Uri Root = new("https://api.vrchat.cloud/api/1/");
+    internal static readonly Uri Root = new("https://api.vrchat.cloud/api/1/");
     internal const string Agent = "VRCX-Server/1.1.0 (https://github.com/jessDe/VRCX-M)";
     private readonly HttpClient http;
     private readonly CookieContainer cookies;
@@ -92,17 +92,27 @@ internal sealed class Api : IDisposable
     internal Task<JsonNode> Send(string path, string method = "GET", JsonObject? body = null,
         CancellationToken ct = default) => SendRequest(path, method, body, ct);
 
+    internal async Task<HttpResponseMessage> SendAuthenticated(HttpRequestMessage request, CancellationToken ct)
+    {
+        if (request.RequestUri == null || !Root.IsBaseOf(request.RequestUri) || request.RequestUri.UserInfo.Length != 0)
+            throw new InvalidOperationException();
+        if (DateTime.UtcNow.Ticks < Interlocked.Read(ref retryAfter))
+            throw new ApiError(429, "VRChat is limiting requests. Try again shortly.");
+        var response = await http.SendAsync(request, ct).ConfigureAwait(false);
+        if ((int)response.StatusCode == 429) Interlocked.Exchange(ref retryAfter, (response.Headers.RetryAfter?.Date ??
+            DateTimeOffset.UtcNow.Add(response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(1))).UtcTicks);
+        return response;
+    }
+
     private async Task<JsonNode> SendRequest(string path, string method, JsonObject? body, CancellationToken ct,
         AuthenticationHeaderValue? login = null)
     {
         var uri = new Uri(Root, path);
-        if (!Root.IsBaseOf(uri) || uri.UserInfo.Length != 0) throw new InvalidOperationException();
-        if (DateTime.UtcNow.Ticks < Interlocked.Read(ref retryAfter)) throw new ApiError(429, "VRChat is limiting requests. Try again shortly.");
         using var request = new HttpRequestMessage(new HttpMethod(method), uri);
         request.Headers.Authorization = login;
         if (method != "GET")
             request.Content = new StringContent(body?.ToJsonString() ?? "{}", Encoding.UTF8, "application/json");
-        using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
+        using var response = await SendAuthenticated(request, ct).ConfigureAwait(false);
         var raw = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
@@ -112,8 +122,6 @@ internal sealed class Api : IDisposable
                 if (raw.Contains("authorization_pending")) return new JsonObject { ["status"] = "pending" };
                 if (raw.Contains("slow_down")) return new JsonObject { ["status"] = "slow_down" };
             }
-            if (status == 429) Interlocked.Exchange(ref retryAfter, (response.Headers.RetryAfter?.Date ??
-                DateTimeOffset.UtcNow.Add(response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(1))).UtcTicks);
             throw new ApiError(status, status switch
             {
                 401 or 403 when login != null => "VRChat declined sign-in. Check your username and password.",

@@ -49,6 +49,76 @@ internal static class TestFeed
         if (actual != expected) throw new Exception($"{query}: expected {expected}, got {actual}");
     }
 
+    private static void CheckPresence(State state, SqliteConnection db)
+    {
+        var tracker = new Tracker(state);
+        var start = new DateTime(2026, 12, 29, 10, 5, 0, DateTimeKind.Utc);
+        void Event(int offset, string type, string id = "usr_travel", string location = "", string? online = null)
+        {
+            tracker.Record(JsonSerializer.Serialize(new
+            {
+                type, content = new { userId = id, location, user = new { displayName = "Test user", state = online } }
+            }), start.AddSeconds(offset));
+        }
+
+        // Alternating Online and short disconnects in the same instance over
+        // eight minutes should produce a single uninterrupted session.
+        for (int i = 0; i <= 6; ++i)
+        {
+            Event(80 * i, "friend-online", location: "wrld_fish:123");
+            Event(80 * i + 8, i % 2 == 0 ? "friend-active" : "friend-offline");
+            tracker.Presence.Flush(start.AddSeconds(80 * i + 60));
+        }
+        Event(550, "friend-location", location: "wrld_fish:123");
+        tracker.Presence.Flush(start.AddSeconds(750));
+        Count(db, "usr1_feed_online_offline WHERE user_id='usr_travel'", 1);
+        Event(760, "friend-offline");
+        Event(770, "friend-update", online: "online");
+        tracker.Presence.Flush(start.AddSeconds(960));
+        Count(db, "usr1_feed_online_offline WHERE user_id='usr_travel'", 1);
+
+        // A quiet stream, repeated signals and a server restart must not
+        // postpone or lose the disconnect. A real new session must survive.
+        Event(1000, "friend-active");
+        Event(1050, "friend-offline");
+        tracker = new Tracker(state);
+        tracker.Presence.Flush(start.AddSeconds(1169));
+        Count(db, "usr1_feed_online_offline WHERE user_id='usr_travel'", 1);
+        tracker.Presence.Flush(start.AddSeconds(1170));
+        tracker.Presence.Flush(start.AddSeconds(1171));
+        Count(db, "usr1_feed_online_offline WHERE user_id='usr_travel' AND type='Offline'", 1);
+        Event(1180, "friend-online");
+        Event(1185, "friend-offline");
+        Event(1356, "friend-online");
+        Count(db, "usr1_feed_online_offline WHERE user_id='usr_travel' AND type='Offline'", 2);
+        Count(db, "usr1_feed_online_offline WHERE user_id='usr_travel' AND type='Online'", 3);
+
+        Event(1360, "friend-add", "usr_repeat");
+        Event(1420, "friend-add", "usr_repeat");
+        Event(1800, "friend-add", "usr_repeat");
+        Event(1801, "friend-online", "usr_repeat");
+        Event(1802, "friend-offline", "usr_repeat");
+        Event(1803, "friend-delete", "usr_repeat");
+        Event(1804, "friend-delete", "usr_repeat");
+        Event(1805, "friend-add", "usr_repeat");
+        tracker.Presence.Flush(start.AddSeconds(2030));
+        Count(db, "usr1_feed_online_offline WHERE user_id='usr_repeat' AND type='Offline'", 0);
+        Count(db, "usr1_friend_log_history WHERE user_id='usr_repeat' AND type='Friend'", 2);
+        Count(db, "usr1_friend_log_history WHERE user_id='usr_repeat' AND type='Unfriend'", 1);
+        Console.WriteLine("Passed short presence fluctuations, quiet expiry, restart, real reconnects and repeated friend events");
+    }
+
+    private static void InsertFriend(SqliteConnection db, string id, string type, int seconds, int expected)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "INSERT INTO usr1_friend_log_history(user_id,type,created_at) VALUES(@id,@type,@at)";
+        cmd.Parameters.AddWithValue("@id", id);
+        cmd.Parameters.AddWithValue("@type", type);
+        var at = new DateTime(2026, 12, 28, 22, 52, 0, DateTimeKind.Utc).AddSeconds(seconds);
+        cmd.Parameters.AddWithValue("@at", at.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture));
+        if (cmd.ExecuteNonQuery() != expected) throw new Exception($"Unexpected relationship result for {id} {type} at {seconds}");
+    }
+
     internal static async Task Run(State state, SqliteConnection db)
     {
         var tracker = new Tracker(state);
@@ -82,6 +152,8 @@ internal static class TestFeed
         Event("friend-update", new { status = "busy" });
         Count(db, "usr1_feed_status WHERE user_id='usr_friend' AND status='busy' AND previous_status_description='coding' AND status_description='still here'", 1);
         Count(db, "usr1_feed_status WHERE user_id='usr_friend'", 2);
+        Count(db, "usr1_feed_online_offline WHERE user_id='usr_friend' AND type='Offline'", 0);
+        tracker.Presence.Flush(now.AddSeconds(170));
         Count(db, "usr1_feed_online_offline WHERE user_id='usr_friend' AND type='Offline'", 1);
         Count(db, "usr1_feed_bio", 3);
         Count(db, "usr1_feed_bio WHERE bio='edited' AND previous_bio='hello' AND bio_links=previous_bio_links", 1);
@@ -146,6 +218,16 @@ internal static class TestFeed
             tx.Rollback();
         }
         Console.WriteLine("Passed two-second Feed boundaries and rapid changes on all Feed tables");
+        CheckPresence(state, db);
+        InsertFriend(db, "usr_bounds", "Friend", 180, 1);
+        InsertFriend(db, "usr_bounds", "TrustLevel", 100, 1);
+        InsertFriend(db, "usr_bounds", "Friend", 0, 0);
+        InsertFriend(db, "usr_bounds", "Friend", 361, 1);
+        InsertFriend(db, "usr_bounds", "Unfriend", 365, 1);
+        InsertFriend(db, "usr_bounds", "Unfriend", 425, 0);
+        InsertFriend(db, "usr_bounds", "Friend", 370, 1);
+        InsertFriend(db, "usr_bounds", "Unfriend", 375, 1);
+        InsertFriend(db, "usr_sync", "Friend", 0, 1);
 
         using var server = new SyncServer(IPAddress.Loopback, 0, state.Account, state.Connection,
             state.Certificate(), state.Read("token"), state.Host) { IsFeedTracking = () => tracker.RecordingFeed };
@@ -172,6 +254,7 @@ internal static class TestFeed
                 using var replica = new SqliteConnection(client.Connection);
                 replica.Open();
                 ObserveLogin(replica, desktop ? "186" : "717");
+                InsertFriend(replica, "usr_sync", "Friend", desktop ? 120 : 60, 1);
                 tracker.Status = "connected";
                 tracker.Profiles.Status = "running";
                 if ((await peer.SyncAsync(Library.Empty, timeout.Token)).Data.FeedTracking)
@@ -185,6 +268,8 @@ internal static class TestFeed
                         throw new Exception("Feed recording did not follow tracker health");
                     Count(replica, "usr1_feed_online_offline WHERE user_id='usr_near'", 1);
                     Count(db, "usr1_feed_online_offline WHERE user_id='usr_near'", 1);
+                    Count(replica, "usr1_friend_log_history WHERE user_id='usr_sync'", 1);
+                    Count(db, "usr1_friend_log_history WHERE user_id='usr_sync'", 1);
                     Count(replica, "usr1_feed_avatar", 4);
                     Count(replica, "usr1_feed_bio", 3);
                     Count(replica, "tracker_profiles", 0);

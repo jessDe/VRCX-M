@@ -27,6 +27,8 @@ internal sealed class SyncServer : IDisposable
     internal Task Completion { get; }
     private readonly bool headless;
     internal Func<bool>? IsFeedTracking { get; init; }
+    internal Func<string, System.IO.Stream, CancellationToken, Task>? ServeGateway { get; init; }
+    internal string? SyncOnlyToken { get; init; }
     internal volatile string Status = "Waiting for phone";
     private readonly object loginLock = new();
     private string? pending;
@@ -85,7 +87,7 @@ internal sealed class SyncServer : IDisposable
             return;
         }
         listener = new TcpListener(address, port);
-        try { listener.Start(4); }
+        try { listener.Start(headless ? 24 : 4); }
         catch { certificate.Dispose(); throw; }
         var endpoint = (IPEndPoint)listener.LocalEndpoint;
         Code = $"vrcx{(headless ? 3 : 2)}|{advertised ?? address}|{endpoint.Port}|{certificate.GetCertHashString(HashAlgorithmName.SHA256)}|{token}|{account}";
@@ -99,7 +101,7 @@ internal sealed class SyncServer : IDisposable
         {
             while (!stop.IsCancellationRequested)
             {
-                if (sessions.Count >= 4) await Task.WhenAny(sessions);
+                if (sessions.Count >= (headless ? 24 : 4)) await Task.WhenAny(sessions);
                 sessions.RemoveAll(task => task.IsCompleted);
                 var client = await listener.AcceptTcpClientAsync(stop.Token);
                 sessions.Add(Serve(client));
@@ -137,10 +139,25 @@ internal sealed class SyncServer : IDisposable
             var bytes = await Protocol.Read(tls, Protocol.MaxRequest, ct);
             var request = JsonSerializer.Deserialize(bytes, SyncJson.Default.Request);
             if (request?.Account != account || request.Token is not { Length: 64 } ||
-                !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(token),
-                    Encoding.UTF8.GetBytes(request.Token)) ||
                 request.Edits is not { Count: <= Protocol.MaxEdits }) return;
+            var supplied = Encoding.UTF8.GetBytes(request.Token);
+            var full = CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(token), supplied);
+            if (!full && (!headless || SyncOnlyToken == null ||
+                !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(SyncOnlyToken), supplied))) return;
             timeout.CancelAfter(TimeSpan.FromSeconds(25));
+            if (request.Channel != null)
+            {
+                if (!headless || ServeGateway == null || request.Channel is not ("api" or "events") ||
+                    request.Merge || request.Desktop || request.UserCode != null || request.Edits.Count != 0) return;
+                await Protocol.Write(tls, JsonSerializer.SerializeToUtf8Bytes(
+                    new Handshake(account, full ? request.Channel : "sync-only"), SyncJson.Default.Handshake), 1024, ct);
+                if (!full) return;
+                timeout.CancelAfter(Timeout.InfiniteTimeSpan);
+                try { await ServeGateway(request.Channel, tls, ct); }
+                catch (Exception ex) when (ex is System.IO.IOException or OperationCanceledException
+                    or System.Net.WebSockets.WebSocketException or ObjectDisposedException) { }
+                return;
+            }
             if (request.UserCode != null)
             {
                 if (headless || request.Merge || request.Edits.Count > 0) return;

@@ -19,7 +19,8 @@ try
     {
         case "pair":
             var code = state.Code();
-            Console.WriteLine("Keep this pairing code private. Use pair-image if the terminal QR wraps.");
+            Console.WriteLine("This code can control your VRChat account and sync your data. Keep it private.");
+            Console.WriteLine("Use pair-image if the terminal QR wraps.");
             Console.WriteLine(code);
             QrDisplay.Print(code);
             return 0;
@@ -55,9 +56,11 @@ try
     state.Initialize();
     var tracker = new Tracker(state);
     using var server = new SyncServer(state.Domain == null ? IPAddress.Any : null, State.Port, state.Account, state.Connection,
-        state.Certificate(), state.Read("token"), state.Host)
+        state.Certificate(), state.Read("account-token"), state.Host)
     {
-        IsFeedTracking = () => tracking && tracker.RecordingFeed
+        SyncOnlyToken = state.Read("token"),
+        IsFeedTracking = () => tracking && tracker.RecordingFeed,
+        ServeGateway = tracker.Gateway.Serve
     };
     var listener = state.Domain == null ? server.Completion : Tunnel.Run(state.Domain, server, ct);
     Console.WriteLine("VRCX sync ready. Run the pair command privately to connect devices.");

@@ -45,6 +45,7 @@ try
     }
     catch (InvalidDataException) { Console.WriteLine("Passed stable identity, rotation and volume isolation"); }
 
+    await TestGateway.Run(state);
     var tracker = new Tracker(state);
     var timestamp = DateTime.UtcNow;
     void Record(string type, object content)
@@ -63,6 +64,8 @@ try
     Record("friend-update", friend);
     Record("friend-offline", new { userId = "usr_other" });
     Record("unrelated", friend);
+    timestamp = timestamp.AddMinutes(1);
+    tracker.Presence.Flush(timestamp);
     Record("friend-delete", new { userId = "usr_other" });
     using var db = new SqliteConnection(state.Connection);
     db.Open();

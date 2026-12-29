@@ -19,7 +19,8 @@ internal static class Tunnel
             options.ListenAnyIP(8080);
             options.AddServerHeader = false;
             options.Limits.MaxConcurrentConnections = 32;
-            options.Limits.MaxConcurrentUpgradedConnections = 8;
+            // Each client can hold a pipeline, four API connections and a merge.
+            options.Limits.MaxConcurrentUpgradedConnections = 24;
             options.Limits.MaxRequestBodySize = 0;
             options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(10);
         });

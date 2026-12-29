@@ -35,7 +35,7 @@ internal static class QrDisplay
             <body style="font:16px system-ui;text-align:center;background:#171717;color:white">
             <h1>Pair with VRCX Server</h1>
             <img style="width:min(88vw,70vh,780px);image-rendering:pixelated" alt="Private VRCX pairing QR" src="data:image/png;base64,{image}">
-            <p>Scan with VRCX Mobile. Keep this file private and delete it after pairing.</p>
+            <p>This QR grants VRChat account access and database sync. Scan privately with VRCX Mobile and delete this file after pairing.</p>
             </body></html>
             """;
     }

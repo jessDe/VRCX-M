@@ -68,7 +68,10 @@ internal sealed class State(string root, string account, IPAddress host, string?
             using var cert = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddYears(5));
             Save("identity", Convert.ToBase64String(cert.Export(X509ContentType.Pfx)));
         }
+        // Existing pairing secrets were issued for database sync alone.
+        // Upgrading the host must not silently grant them VRChat account access.
         if (Read("token") == null) Rotate();
+        if (Read("account-token") == null) Save("account-token", NewToken());
         using var db = new SqliteConnection(Connection);
         db.Open();
         using var cmd = db.CreateCommand();
@@ -104,12 +107,17 @@ internal sealed class State(string root, string account, IPAddress host, string?
         new DatabaseMerge(db, account).Identity();
     }
 
-    internal void Rotate() => Save("token", Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
+    private static string NewToken() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+    internal void Rotate()
+    {
+        Save("token", NewToken());
+        Save("account-token", NewToken());
+    }
     internal X509Certificate2 Certificate() => X509CertificateLoader.LoadPkcs12(Convert.FromBase64String(Read("identity")!), null);
     internal string Code()
     {
         using var cert = Certificate();
         var endpoint = domain == null ? $"vrcx3|{host}|{Port}" : $"vrcx4|{domain}|443";
-        return $"{endpoint}|{cert.GetCertHashString(HashAlgorithmName.SHA256)}|{Read("token")}|{account}";
+        return $"{endpoint}|{cert.GetCertHashString(HashAlgorithmName.SHA256)}|{Read("account-token")}|{account}";
     }
 }

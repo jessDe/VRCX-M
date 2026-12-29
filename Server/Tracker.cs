@@ -8,7 +8,9 @@ namespace VRCX.Server;
 internal sealed class Tracker(State state)
 {
     internal volatile string Status = "disabled";
+    internal readonly ApiGateway Gateway = new(state);
     internal readonly ProfileFeed Profiles = new(state);
+    internal readonly PresenceFeed Presence = new(state);
     internal bool RecordingFeed => Status == "connected" && Profiles.Status == "running";
     private const string Session = "tracking.session";
 
@@ -90,10 +92,15 @@ internal sealed class Tracker(State state)
                 Status = "connecting";
                 await api.Restore(cookie, ct);
                 if (api.UserId != state.Account) throw new InvalidDataException();
+                using var attachment = Gateway.Attach(api);
                 using var connection = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 var stream = Pipeline.Listen(api, connected =>
-                    Status = connected ? "connected" : "reconnecting", connection.Token, raw =>
                 {
+                    Status = connected ? "connected" : "reconnecting";
+                    Gateway.Connected(connected);
+                }, connection.Token, raw =>
+                {
+                    Gateway.Publish(raw);
                     try { Record(raw, DateTime.UtcNow); }
                     catch (SqliteException) { Status = "event write failed"; }
                 });
@@ -101,7 +108,11 @@ internal sealed class Tracker(State state)
                 try
                 {
                     while (!stream.IsCompleted && !profiles.IsCompleted && state.Read(Session) == cookie)
+                    {
+                        // The socket may remain quiet after the final disconnect.
+                        Presence.Flush(DateTime.UtcNow);
                         await Task.WhenAny(stream, profiles, Task.Delay(3000, ct));
+                    }
                 }
                 finally
                 {
@@ -151,6 +162,7 @@ internal sealed class Tracker(State state)
         var location = obj.Text("location") is { Length: > 0 } place ? place : user.Text("location");
         cmd.Parameters.AddWithValue("@location", location);
         cmd.Parameters.AddWithValue("@world", obj["world"].Text("name"));
+        Presence.Observe(cmd, type, location, user.Text("state"));
         if (display != id && type != "friend-delete")
         {
             cmd.CommandText = $"INSERT INTO {p}_friend_log_current(user_id,display_name) VALUES(@id,@name) ON CONFLICT(user_id) DO UPDATE SET display_name=excluded.display_name";
@@ -190,15 +202,9 @@ internal sealed class Tracker(State state)
             case "friend-online":
             case "friend-active":
             case "friend-offline":
-                cmd.Parameters.AddWithValue("@type", type == "friend-online" ? "Online" : "Offline");
-                cmd.CommandText = $"""
-                    INSERT INTO {p}_feed_online_offline(created_at,user_id,display_name,type,location,world_name,time,group_name)
-                    SELECT @at,@id,@name,@type,@location,@world,0,''
-                    WHERE (SELECT type FROM {p}_feed_online_offline WHERE user_id=@id ORDER BY created_at DESC LIMIT 1) IS NOT @type
-                    AND (@active=0 OR EXISTS (SELECT 1 FROM {p}_feed_online_offline WHERE user_id=@id AND type='Online'))
-                    """;
-                cmd.Parameters.AddWithValue("@active", type == "friend-active" ? 1 : 0);
-                break;
+            case "friend-update":
+                tx.Commit();
+                return;
             case "friend-location":
                 if (location is "" or "traveling" or "offline") { tx.Commit(); return; }
                 cmd.CommandText = $"""
@@ -208,9 +214,6 @@ internal sealed class Tracker(State state)
                     WHERE previous IS NOT @location
                     """;
                 break;
-            case "friend-update":
-                tx.Commit();
-                return;
             default:
                 cmd.Parameters.AddWithValue("@type", type == "friend-add" ? "Friend" : "Unfriend");
                 if (type == "friend-delete")
@@ -218,7 +221,13 @@ internal sealed class Tracker(State state)
                     cmd.CommandText = $"DELETE FROM {p}_friend_log_current WHERE user_id=@id";
                     cmd.ExecuteNonQuery();
                 }
-                cmd.CommandText = $"INSERT INTO {p}_friend_log_history(created_at,user_id,display_name,type) VALUES(@at,@id,@name,@type)";
+                cmd.CommandText = $"""
+                    INSERT INTO {p}_friend_log_history(created_at,user_id,display_name,type)
+                    SELECT @at,@id,@name,@type
+                    WHERE (SELECT type FROM {p}_friend_log_history
+                           WHERE user_id=@id AND type IN ('Friend','Unfriend')
+                           ORDER BY created_at DESC,id DESC LIMIT 1) IS NOT @type
+                    """;
                 break;
         }
         cmd.ExecuteNonQuery();
