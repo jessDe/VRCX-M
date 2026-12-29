@@ -108,8 +108,12 @@ internal sealed class DatabaseMerge
 
     private static string?[] LegacyNotification(string?[] a, string?[] b)
     {
-        // The original notification is immutable apart from its expired flag.
-        var result = (string?[])Prefer(a, b, 0).Clone();
+        // Legacy notifications have no revision timestamp. Two clients can have
+        // complementary details (e.g. world name and invitation text). Resolve
+        // each immutable field independently so an empty copy never erases it.
+        var result = (string?[])a.Clone();
+        for (int i = 1; i < result.Length; ++i)
+            if (string.CompareOrdinal(b[i], a[i]) > 0) result[i] = b[i];
         if (a[^1] == "1" || b[^1] == "1") result[^1] = "1";
         return result;
     }

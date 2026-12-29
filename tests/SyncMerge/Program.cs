@@ -121,9 +121,10 @@ await Exchange(phone);
 Execute(phone, """
     UPDATE usr1_notifications_v2 SET seen=1 WHERE id='notice';
     UPDATE usr1_notifications_v2 SET seen=1,expires_at='2026-01-04' WHERE id='dismissed';
-    UPDATE usr1_notifications SET expired=1 WHERE id='legacy';
+    UPDATE usr1_notifications SET expired=1,sender_username='Z',world_name='Station' WHERE id='legacy';
     """);
 Execute(pc, """
+    UPDATE usr1_notifications SET sender_username='A',invite_message='Join us' WHERE id='legacy';
     UPDATE usr1_notifications_v2 SET updated_at='2026-01-03',expires_at='2026-03-01',
         message='revised',data='{"rev":2}',responses='["ok"]',details='{"new":true}' WHERE id='notice';
     UPDATE usr1_notifications_v2 SET seen=1 WHERE id='readOnly';
@@ -147,6 +148,8 @@ void CheckMerged(string phase)
 {
     Verify("usr1_notifications WHERE id='legacy' AND expired=1 AND message='invite'",
         $"{phase}: legacy expiration survives");
+    Verify("usr1_notifications WHERE id='legacy' AND world_name='Station' AND invite_message='Join us'",
+        $"{phase}: partial copies preserve both world and invitation");
     Verify("""
         usr1_notifications_v2 WHERE id='notice' AND updated_at='2026-01-03'
         AND message='revised' AND data='{"rev":2}' AND responses='["ok"]' AND details='{"new":true}'
