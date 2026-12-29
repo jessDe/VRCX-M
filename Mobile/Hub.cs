@@ -6,7 +6,7 @@ namespace VRCX.Mobile;
 internal sealed partial class MainPage
 {
     private readonly List<Row> rows = [];
-    private readonly List<Row> feed = [];
+    private readonly List<(DateTimeOffset At, Row Row, bool Synced)> feed = [];
     private readonly Dictionary<string, string> known = [];
     private readonly Label connection = Theme.Text("○ Connecting", 12, Theme.Mint, true);
     private readonly Label summary = Theme.Text("", 13, Theme.Muted);
@@ -241,7 +241,7 @@ internal sealed partial class MainPage
     private void Filter()
     {
         var isFeed = section?.Kind == Kind.Activity;
-        var source = isFeed ? feed : rows;
+        IEnumerable<Row> source = isFeed ? feed.Select(item => item.Row) : rows;
         var term = section?.Search.Length == 0 ? search.Text?.Trim() ?? "" : "";
         var matches = source.Where(row => (row.Title + " " + row.Detail + " " + row.Id)
             .Contains(term, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -250,12 +250,37 @@ internal sealed partial class MainPage
             : $"{matches.Count:N0}  ·  {section?.Label}   /   {active?.Me.Text("displayName")}";
     }
 
+    // The fallback UI receives the same raw pipeline as the shared interface.
+    // Only show presence and friendship changes after Docker has confirmed them.
+    private void RefreshDockerActivity(VRCX.Sync.Snapshot snapshot)
+    {
+        var users = snapshot.Entries.Where(x => x.Kind == "Friend")
+            .GroupBy(x => x.Name).Where(group => group.Count() == 1)
+            .ToDictionary(group => group.Key, group => group.First().Id);
+        feed.RemoveAll(x => x.Synced);
+        foreach (var item in snapshot.Recent)
+        {
+            if (item.Event is not ("Online" or "Offline" or "Friend" or "Unfriend") ||
+                !DateTimeOffset.TryParse(item.Date, out var time)) continue;
+            var detail = Fields.Join(time.ToLocalTime().ToString("g"), item.Event);
+            feed.Add((time, new Row(Kind.Activity, users.GetValueOrDefault(item.Name, ""), item.Name, detail, "", new()), true));
+        }
+        feed.Sort((a, b) => b.At.CompareTo(a.At));
+        if (feed.Count > 200) feed.RemoveRange(200, feed.Count - 200);
+        if (section?.Kind == Kind.Activity) Filter();
+    }
+
     private void Receive(FeedEvent item)
     {
         var name = item.Name.Length > 0 ? item.Name : known.GetValueOrDefault(item.UserId, "VRChat");
         if (item.Name.Length > 0 && item.UserId.Length > 0) known[item.UserId] = item.Name;
-        feed.Insert(0, new(Kind.Activity, item.UserId, name, Fields.Join(item.Time, item.Message), "", new()));
-        if (feed.Count > 200) feed.RemoveAt(feed.Count - 1);
+        if (active?.Server == null || item.Type is not ("friend-online" or "friend-offline" or "friend-active"
+            or "friend-add" or "friend-delete"))
+        {
+            feed.Insert(0, (DateTimeOffset.Now,
+                new Row(Kind.Activity, item.UserId, name, Fields.Join(item.Time, item.Message), "", new()), false));
+            if (feed.Count > 200) feed.RemoveAt(feed.Count - 1);
+        }
         if (item.Type.StartsWith("notification") && tab != 3) tabs[3].Text = "Inbox •";
         if (section?.Kind == Kind.Activity) Filter();
         if (tab == 0 && section?.Kind == Kind.Person && item.Type is "friend-online" or "friend-offline" or "friend-active" or "friend-delete")

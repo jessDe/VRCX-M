@@ -27,7 +27,7 @@
     import { ArrowLeft } from 'lucide-vue-next';
     import { Button } from '@/components/ui/button';
     import { TooltipWrapper } from '@/components/ui/tooltip';
-    import { computed, ref } from 'vue';
+    import { computed, ref, watch } from 'vue';
     import { storeToRefs } from 'pinia';
 
     import AvatarDialog from './AvatarDialog/AvatarDialog.vue';
@@ -186,6 +186,28 @@
     }
 
     const mobile = !!window.vrcxMobile;
+    const textureUrl = computed(() => {
+        const profile = userStore.userDialog.publicProfileRef;
+        if (profile?.backgroundType !== 'texture') return '';
+        return profileBackgrounds.find((bg) => bg.id === profile.backgroundTextureId)?.url ?? '';
+    });
+    const background = ref('');
+    watch(
+        textureUrl,
+        async (url, _, onCleanup) => {
+            if (!url || !window.vrcxMobile?.serverAccount) {
+                background.value = url;
+                return;
+            }
+            background.value = '';
+            let current = true;
+            onCleanup(() => (current = false));
+            const image = await window.vrcxMobile.call('serverImage', url).catch(() => '');
+            if (current) background.value = image;
+        },
+        { immediate: true }
+    );
+
     const dialogStyle = computed(() => {
         if (activeType.value !== 'user' || !appearanceSettingsStore.displayVRCProfileBackgrounds) {
             return {};
@@ -217,15 +239,12 @@
             };
         }
         if (userStore.userDialog.publicProfileRef?.backgroundType === 'texture') {
-            const bg = profileBackgrounds.find(
-                (b) => b.id === userStore.userDialog.publicProfileRef?.backgroundTextureId
-            );
-            if (!bg) {
+            if (!background.value) {
                 return userDialogBaseStyle;
             }
             return {
                 ...userDialogBaseStyle,
-                backgroundImage: `linear-gradient(${textureOverlay}, ${textureOverlay}), url(${bg.url})`,
+                backgroundImage: `linear-gradient(${textureOverlay}, ${textureOverlay}), url("${background.value}")`,
                 backgroundSize: 'cover',
                 backgroundPosition: 'top center',
                 backgroundRepeat: 'no-repeat'

@@ -56,6 +56,8 @@ internal sealed partial class MainPage : ContentPage
             {
                 var state = await PhoneStore.Synchronize(user, null, ct);
                 if (ct.IsCancellationRequested) return;
+                if (active?.Server != null && state.Library.Data.Account == user && renderer == null)
+                    RefreshDockerActivity(state.Library.Data);
                 Emit("feedOwner", state.MergeEnabled && state.Library.Data.Account == user
                     ? new System.Text.Json.Nodes.JsonObject { ["account"] = user, ["until"] = state.Library.FeedUntil }
                     : null);
