@@ -1,16 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { enableAutoUnmount, mount } from '@vue/test-utils';
+import { nextTick, reactive, ref } from 'vue';
 
 const mocks = vi.hoisted(() => ({
     setQuery: vi.fn(),
-    filterStateRaw: {
-        search: '',
-        filtered: {
-            items: new Map(),
-            count: 0,
-            groups: new Set()
-        }
-    },
+    historyResults: [],
+    highlightedElement: null,
     filterState: null,
     allItemsEntries: [
         ['a', {}],
@@ -19,36 +14,60 @@ const mocks = vi.hoisted(() => ({
     allGroupsEntries: [['g1', {}]]
 }));
 
-vi.mock('@/components/ui/command', async () => {
-    const { reactive, ref } = await import('vue');
-    const filterState = reactive(mocks.filterStateRaw);
-    mocks.filterState = filterState;
-    const allItems = ref(new Map(mocks.allItemsEntries));
-    const allGroups = ref(new Map(mocks.allGroupsEntries));
-    return {
-        useCommand: () => ({
-            filterState,
-            allItems,
-            allGroups
-        })
-    };
-});
+vi.mock('@/components/ui/command', () => ({
+    useCommand: () => ({
+        filterState: mocks.filterState,
+        allItems: ref(new Map(mocks.allItemsEntries)),
+        allGroups: ref(new Map(mocks.allGroupsEntries))
+    })
+}));
+
+vi.mock('reka-ui', () => ({
+    injectListboxRootContext: () => ({ highlightedElement: mocks.highlightedElement })
+}));
 
 vi.mock('../../stores/quickSearch', () => ({
     useQuickSearchStore: () => ({
-        setQuery: (...args) => mocks.setQuery(...args)
+        setQuery: mocks.setQuery,
+        historyResults: mocks.historyResults
     })
 }));
 
 import QuickSearchSync from '../QuickSearchSync.vue';
 
+enableAutoUnmount(afterEach);
+
 describe('QuickSearchSync.vue', () => {
+    beforeEach(() => {
+        mocks.setQuery.mockClear();
+        mocks.historyResults = [];
+        mocks.highlightedElement = ref(null);
+        mocks.filterState = reactive({
+            search: '',
+            filtered: { items: new Map(), count: 0, groups: new Set() }
+        });
+    });
+
+    it('clears only the automatic highlight when history is shown', async () => {
+        mocks.historyResults = [{ id: 'a' }];
+        mount(QuickSearchSync);
+
+        const item = document.createElement('div');
+        mocks.highlightedElement.value = item;
+        await nextTick();
+        expect(mocks.highlightedElement.value).toBeNull();
+
+        mocks.highlightedElement.value = item;
+        await nextTick();
+        expect(mocks.highlightedElement.value).toBe(item);
+    });
+
     it('syncs query and keeps hint groups/items visible when query length < 2', async () => {
         mount(QuickSearchSync);
 
         mocks.filterState.search = 'a';
-        await Promise.resolve();
-        await Promise.resolve();
+        await nextTick();
+        await nextTick();
 
         expect(mocks.setQuery).toHaveBeenCalledWith('a');
         expect(mocks.filterState.filtered.count).toBe(2);
@@ -60,8 +79,8 @@ describe('QuickSearchSync.vue', () => {
         mount(QuickSearchSync);
 
         mocks.filterState.search = 'rene';
-        await Promise.resolve();
-        await Promise.resolve();
+        await nextTick();
+        await nextTick();
 
         expect(mocks.setQuery).toHaveBeenCalledWith('rene');
         expect(mocks.filterState.filtered.count).toBe(2);
