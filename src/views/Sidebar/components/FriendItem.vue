@@ -87,6 +87,7 @@
 
     import { useAppearanceSettingsStore, useFriendStore } from '../../../stores';
     import { useUserDisplay } from '../../../composables/useUserDisplay';
+    import { instanceEpoch } from '../../../services/instanceTimers';
     import { INVITE_ACTIONS, isAnyActionRecent } from '../../../composables/useRecentActions';
 
     import '@/styles/status-icon.css';
@@ -114,7 +115,7 @@
     });
 
     const epoch = computed(() =>
-        isFriendTraveling.value ? props.friend.ref?.$travelingToTime : props.friend.ref?.$location_at
+        isFriendTraveling.value ? props.friend.ref?.$travelingToTime : instanceEpoch(props.friend.ref)
     );
 
     const locationProp = computed(() => props.friend.ref?.location || '');

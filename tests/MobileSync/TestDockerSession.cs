@@ -41,7 +41,9 @@ internal static class TestDockerSession
                     JsonSerializer.SerializeToUtf8Bytes(reply, SyncJson.Default.ApiReply), Protocol.MaxReply, ct);
                 if (channel == "events")
                 {
-                    await Reply(new ApiReply(200, message));
+                    var timers = new InstanceSnapshot(peer.Account, 100000, [new("usr_friend", "wrld_test:1", 10000)]);
+                    await Reply(new ApiReply(200, "", Timers: timers));
+                    await Reply(new ApiReply(200, message, Timers: timers with { Account = "usr_other" }));
                     return;
                 }
                 for (var i = 0; i < 4; i++)
@@ -75,14 +77,29 @@ internal static class TestDockerSession
         auth.Headers.Authorization = new("Basic", "synthetic");
         try { await session.Request(auth).WaitAsync(ct); throw new Exception("Forwarded a local login"); }
         catch (InvalidOperationException) { }
+        var started = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var receivedTimers = false;
         while (true)
         {
             using var batch = JsonDocument.Parse(session.ReadEvents());
+            if (batch.RootElement.TryGetProperty("timers", out var timers))
+            {
+                var snapshot = timers.Deserialize(SyncJson.Default.InstanceSnapshot);
+                var receivedAt = batch.RootElement.GetProperty("receivedAt").GetInt64();
+                if (receivedTimers || snapshot?.Account != peer.Account || snapshot.Now != 100000 ||
+                    snapshot.People is not [{ UserId: "usr_friend", Location: "wrld_test:1", Since: 10000 }] ||
+                    receivedAt < started || receivedAt > DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
+                    throw new Exception("Invalid or repeated Docker instance timers");
+                receivedTimers = true;
+            }
             var events = batch.RootElement.GetProperty("messages");
             if (events.GetArrayLength() > 0 && events[0].GetString() == message) break;
             await Task.Delay(20, ct);
         }
+        using var idle = JsonDocument.Parse(session.ReadEvents());
+        if (!receivedTimers || idle.RootElement.TryGetProperty("timers", out _))
+            throw new Exception("Docker instance timers must arrive once per snapshot");
         await server;
-        Console.WriteLine("Passed pinned desktop login, account isolation, images, uploads and relayed pipeline");
+        Console.WriteLine("Passed pinned desktop login, account isolation, images, uploads, relayed pipeline and instance timers");
     }
 }

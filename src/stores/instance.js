@@ -2,6 +2,7 @@ import { reactive, ref, triggerRef, watch } from 'vue';
 import { defineStore } from 'pinia';
 import { toast } from 'vue-sonner';
 import { useI18n } from 'vue-i18n';
+import { instanceEpoch } from '../services/instanceTimers';
 
 import {
     checkVRChatCache,
@@ -1275,7 +1276,9 @@ export const useInstanceStore = defineStore('Instance', () => {
                 ref,
                 profileRef,
                 displayName: ref.displayName,
-                timer: ref.$location_at,
+                get timer() {
+                    return instanceEpoch(ref);
+                },
                 $trustSortNum: ref.$trustSortNum ?? 0,
                 photonId,
                 isMaster,

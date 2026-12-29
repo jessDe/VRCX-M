@@ -1,10 +1,14 @@
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
+
+import { clearInstanceTimers, setInstanceTimers } from './instanceTimers';
 
 // The protected pairing stays in the native client. A selected server remains
 // authoritative even while it cannot be reached.
 export const dockerAccount = ref('');
 export const dockerPaused = ref(false);
 export const dockerLoginError = ref('');
+
+watch([dockerAccount, dockerPaused], () => clearInstanceTimers(), { flush: 'sync' });
 
 export async function restoreDocker(lastAccount = '', reconnect = false) {
     const saved = await AppApi.RestoreDocker(lastAccount || '', reconnect);
@@ -37,6 +41,9 @@ export function dockerSocket() {
             frame = { connected: false, messages: [] };
         }
         if (!active) return;
+        if (frame.timers && !dockerPaused.value && frame.timers.Account === dockerAccount.value) {
+            setInstanceTimers(frame.timers, dockerAccount.value, frame.receivedAt);
+        }
         if (connected !== frame.connected) {
             connected = frame.connected;
             if (connected) socket.onopen?.();

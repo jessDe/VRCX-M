@@ -1,12 +1,50 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { dockerAccount, dockerPaused, dockerSocket, restoreDocker } from '../docker';
 import { serverRecordsFeed, setFeedRecorder } from '../feedRecorder';
+import { instanceEpoch } from '../instanceTimers';
 
 afterEach(() => {
     dockerAccount.value = '';
     dockerPaused.value = false;
     vi.useRealTimers();
     vi.unstubAllGlobals();
+});
+
+test('a Docker timer snapshot keeps its native receipt time and survives idle polls and outages', async () => {
+    vi.useFakeTimers();
+    dockerAccount.value = 'usr_docker';
+    const user = { id: 'usr_friend', location: 'wrld_test:1', $location_at: 120000 };
+    const timers = {
+        Account: 'usr_docker',
+        Now: 100000,
+        People: [{ UserId: 'usr_friend', Location: 'wrld_test:1', Since: 10000 }]
+    };
+    const frame = { connected: true, messages: ['friend-location'], timers, receivedAt: 123000 };
+    const read = vi
+        .fn()
+        .mockResolvedValueOnce(JSON.stringify(frame))
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValue('{"connected":true,"messages":[]}');
+    vi.stubGlobal('AppApi', { ReadDockerPipeline: read });
+    const socket = dockerSocket();
+    socket.onmessage = vi.fn();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(instanceEpoch(user)).toBe(33000);
+    expect(socket.onmessage).toHaveBeenCalledWith({ data: 'friend-location' });
+
+    dockerPaused.value = true;
+    expect(instanceEpoch(user)).toBe(user.$location_at);
+    read.mockResolvedValue(JSON.stringify(frame));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(instanceEpoch(user)).toBe(user.$location_at);
+    dockerPaused.value = false;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(instanceEpoch(user)).toBe(33000);
+    dockerAccount.value = 'usr_other';
+    expect(instanceEpoch(user)).toBe(user.$location_at);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(instanceEpoch(user)).toBe(user.$location_at);
+    socket.close();
 });
 
 test('the restored account never falls back to local recording on lease or connection loss', async () => {

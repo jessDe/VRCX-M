@@ -195,7 +195,8 @@ internal record Pairing(IPAddress? Host, int Port, byte[] Pin, string Token, str
         finally { pool.Limit.Release(); }
     }
 
-    internal async Task ListenAsync(Action<bool> connected, Action<string> receive, CancellationToken ct)
+    internal async Task ListenAsync(Action<bool> connected, Action<string> receive, CancellationToken ct,
+        Action<InstanceSnapshot>? timers = null)
     {
         if (!IsServer) throw new InvalidOperationException("Pair a Docker server first.");
         bool? online = null;
@@ -220,6 +221,8 @@ internal record Pairing(IPAddress? Host, int Port, byte[] Pin, string Token, str
                     var frame = JsonSerializer.Deserialize(bytes, SyncJson.Default.ApiReply)
                         ?? throw new InvalidDataException("Invalid Docker event.");
                     SetOnline(frame.Status == 200);
+                    if (frame.Status == 200 && frame.Timers is { People: not null } snapshot && snapshot.Account == Account)
+                        timers?.Invoke(snapshot);
                     if (frame.Status == 200 && frame.Body.Length > 0) receive(frame.Body);
                     delay = 2;
                 }

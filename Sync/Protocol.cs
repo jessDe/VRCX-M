@@ -18,7 +18,10 @@ internal record Edit(string Kind, string Id, string Original, string Text);
 internal record Request(string Token, string Account, List<Edit> Edits, string? UserCode = null, bool Merge = false,
     bool Desktop = false, string? Channel = null, bool Revisions = false);
 internal sealed record ApiCall(string Path, string Method, string? Body, string? ContentType);
-internal sealed record ApiReply(int Status, string Body, string? ContentType = null, byte[]? Bytes = null);
+internal sealed record InstanceTime(string UserId, string Location, long Since);
+internal sealed record InstanceSnapshot(string Account, long Now, InstanceTime[] People);
+internal sealed record ApiReply(int Status, string Body, string? ContentType = null, byte[]? Bytes = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstanceSnapshot? Timers = null);
 internal record Handshake(string Account, string? Peer = null, bool Revisions = false);
 internal record MergePage(string Table, long Cursor, long After, bool More, List<string?[]> Rows);
 internal record Snapshot(string Account, List<Entry> Entries, List<Activity> Recent, bool FeedTracking = false);
@@ -57,6 +60,7 @@ internal record Library(Snapshot Data, List<Edit> Pending, DateTimeOffset Update
 [JsonSerializable(typeof(Request))]
 [JsonSerializable(typeof(ApiCall))]
 [JsonSerializable(typeof(ApiReply))]
+[JsonSerializable(typeof(InstanceSnapshot))]
 [JsonSerializable(typeof(Handshake))]
 [JsonSerializable(typeof(MergePage))]
 [JsonSerializable(typeof(Snapshot))]

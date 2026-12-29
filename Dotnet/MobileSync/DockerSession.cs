@@ -17,6 +17,8 @@ internal sealed class DockerSession : IDisposable
     internal readonly string Code;
     private readonly CancellationTokenSource stop = new();
     private readonly Queue<string> events = new();
+    private InstanceSnapshot? pendingTimers;
+    private long receivedAt;
     private volatile bool online;
     private Task? listener;
 
@@ -74,10 +76,24 @@ internal sealed class DockerSession : IDisposable
     {
         lock (events)
         {
-            listener ??= Task.Run(() => Peer.ListenAsync(value => online = value, Receive, stop.Token));
+            listener ??= Task.Run(() => Peer.ListenAsync(value => online = value, Receive, stop.Token, ReceiveTimers));
             var batch = new List<string>();
             while (batch.Count < 64 && events.TryDequeue(out var raw)) batch.Add(raw);
-            return JsonSerializer.Serialize(new { connected = online, messages = batch });
+            if (pendingTimers == null) return JsonSerializer.Serialize(new { connected = online, messages = batch });
+            var frame = JsonSerializer.Serialize(new { connected = online, messages = batch, timers = pendingTimers, receivedAt });
+            pendingTimers = null;
+            return frame;
+        }
+    }
+
+    private void ReceiveTimers(InstanceSnapshot snapshot)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        lock (events)
+        {
+            // Each snapshot is complete. A sleeping renderer needs only the latest one.
+            pendingTimers = snapshot;
+            receivedAt = now;
         }
     }
 
