@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/mobile-ipa.yml'
       - 'Mobile/build-ipa.sh'
+      - 'Mobile/VRCX.Mobile.csproj'
   workflow_dispatch:
     inputs:
       runner:

@@ -16,11 +16,13 @@ namespace VRCX.Sync;
 // keys, configuration, account credentials or other account prefixes come from the peer.
 internal sealed class DatabaseMerge
 {
+    private delegate string?[] Resolver(string?[] local, string?[] incoming);
     private sealed record Table(string Name, string Columns, string? Match = null, bool Incremental = true,
-        string? Update = null, bool UploadOnly = false);
+        string? Update = null, bool UploadOnly = false, Resolver? Resolve = null);
     private const int PageSize = 512;
     private const int MaxChars = 450000;
     private readonly DbConnection db;
+    private readonly bool revisions;
     internal int Changes { get; private set; }
     private readonly Table[] tables;
 
@@ -32,9 +34,10 @@ internal sealed class DatabaseMerge
         return char.IsDigit(prefix[0]) ? "_" + prefix : prefix;
     }
 
-    internal DatabaseMerge(DbConnection connection, string account, bool desktop = false)
+    internal DatabaseMerge(DbConnection connection, string account, bool desktop = false, bool revisions = true)
     {
         db = connection;
+        this.revisions = revisions;
         var p = Prefix(account) + "_";
         const string cache = "id,added_at,author_id,author_name,created_at,description,image_url,name,release_status,thumbnail_image_url,updated_at,version";
         const string duration = "time=excluded.time WHERE coalesce(time,0)=0 AND excluded.time>0";
@@ -52,12 +55,12 @@ internal sealed class DatabaseMerge
             new(p+"feed_bio", "created_at,user_id,display_name,bio,previous_bio,bio_links,previous_bio_links", "created_at,user_id,bio,bio_links"),
             new(p+"feed_avatar", "created_at,user_id,display_name,owner_id,avatar_name,current_avatar_image_url,current_avatar_thumbnail_image_url,previous_current_avatar_image_url,previous_current_avatar_thumbnail_image_url", "created_at,user_id,current_avatar_image_url"),
             new(p+"feed_online_offline", "created_at,user_id,display_name,type,location,world_name,time,group_name", "created_at,user_id,type,location"),
-            new(p+"notifications", "id,created_at,type,sender_user_id,sender_username,receiver_user_id,message,world_id,world_name,image_url,invite_message,request_message,response_message,expired"),
-            new(p+"notifications_v2", "id,created_at,updated_at,expires_at,type,link,link_text,message,title,image_url,seen,sender_user_id,sender_username,data,responses,details"),
+            new(p+"notifications", "id,created_at,type,sender_user_id,sender_username,receiver_user_id,message,world_id,world_name,image_url,invite_message,request_message,response_message,expired", Resolve: LegacyNotification),
+            new(p+"notifications_v2", "id,created_at,updated_at,expires_at,type,link,link_text,message,title,image_url,seen,sender_user_id,sender_username,data,responses,details", Resolve: Notification),
             new(p+"avatar_history", "avatar_id,created_at,time", Incremental: false,
                 Update: "created_at=excluded.created_at,time=max(coalesce(time,0),coalesce(excluded.time,0)) WHERE excluded.created_at>created_at OR (excluded.created_at=created_at AND excluded.time>time)"),
-            new("cache_world", cache),
-            new("cache_avatar", cache),
+            new("cache_world", cache, Resolve: Cache),
+            new("cache_avatar", cache, Resolve: Cache),
             new("favorite_print", "print_id,created_at", Incremental: false),
             new("favorite_friend", "created_at,user_id,group_name", "user_id,group_name", false),
             new("favorite_world", "created_at,world_id,group_name", "world_id,group_name", false),
@@ -74,6 +77,92 @@ internal sealed class DatabaseMerge
                 Update: "display_name=excluded.display_name,note=excluded.note,created_at=excluded.created_at", UploadOnly: true)
         ];
         InstallFeedGuards(p);
+    }
+
+    // Wire values are strings. Compare actual instants and numeric versions first,
+    // then break equal-version ties identically on both sides, regardless of arrival order.
+    private static DateTimeOffset Stamp(string? value) =>
+        DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var stamp)
+            ? stamp : DateTimeOffset.MinValue;
+
+    private static long Version(string? value) =>
+        long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var version) ? version : -1;
+
+    private static string?[] Prefer(string?[] a, string?[] b, int order, params int[] skip)
+    {
+        for (int i = 1; order == 0 && i < a.Length; ++i)
+            if (!skip.Contains(i)) order = string.CompareOrdinal(a[i], b[i]);
+        return order >= 0 ? a : b;
+    }
+
+    private static string?[] Cache(string?[] a, string?[] b)
+    {
+        // A fresh cache write may have reused an older VRChat response.
+        const int added = 1, updated = 10, version = 11;
+        int order = Stamp(a[updated]).CompareTo(Stamp(b[updated]));
+        if (order == 0) order = Version(a[version]).CompareTo(Version(b[version]));
+        if (order == 0) order = Stamp(a[added]).CompareTo(Stamp(b[added]));
+        return Prefer(a, b, order);
+    }
+
+    private static string?[] LegacyNotification(string?[] a, string?[] b)
+    {
+        // The original notification is immutable apart from its expired flag.
+        var result = (string?[])Prefer(a, b, 0).Clone();
+        if (a[^1] == "1" || b[^1] == "1") result[^1] = "1";
+        return result;
+    }
+
+    private static string?[] Notification(string?[] a, string?[] b)
+    {
+        const int updated = 2, expiry = 3, seen = 10;
+        int order = Stamp(a[updated]).CompareTo(Stamp(b[updated]));
+        var newest = Prefer(a, b, order, expiry, seen);
+        var result = (string?[])newest.Clone();
+        // Reading or dismissing an item changes these fields without advancing updated_at.
+        if (a[seen] == "1" || b[seen] == "1") result[seen] = "1";
+        else if (a[seen] == "0" || b[seen] == "0") result[seen] = "0";
+        // A new VRChat revision can extend expiry. For the same revision prefer
+        // the earlier valid date so another device cannot undo a dismissal.
+        if (order != 0) return result;
+        var left = Stamp(a[expiry]);
+        var right = Stamp(b[expiry]);
+        if (left == right)
+            result[expiry] = string.CompareOrdinal(a[expiry], b[expiry]) >= 0 ? a[expiry] : b[expiry];
+        else
+            result[expiry] = right == DateTimeOffset.MinValue || (left != DateTimeOffset.MinValue && left < right)
+                ? a[expiry] : b[expiry];
+        return result;
+    }
+
+    private bool Tracked(Table table) => revisions && table.Resolve != null;
+    private string CursorName(Table table) => Tracked(table) ? table.Name + ":rev1" : table.Name;
+
+    // Keep only the latest sequence per ID. An in-place UPDATE can otherwise
+    // stay behind the rowid cursor forever. No payloads or deletion history are kept here.
+    private void Track(Table table, DbTransaction tx)
+    {
+        var name = table.Name;
+        var log = "vrcx_rev_" + name;
+        using var check = Command("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name=@p0", tx, log + "_insert");
+        if (check.ExecuteScalar() != null) return;
+        Execute($"""
+            CREATE TABLE IF NOT EXISTS {log} (seq INTEGER PRIMARY KEY AUTOINCREMENT, record_id TEXT NOT NULL UNIQUE);
+            DELETE FROM {log};
+            INSERT INTO {log}(record_id) SELECT id FROM {name} WHERE id IS NOT NULL ORDER BY rowid;
+            CREATE TRIGGER {log}_insert AFTER INSERT ON {name} WHEN NEW.id IS NOT NULL BEGIN
+                DELETE FROM {log} WHERE record_id=NEW.id;
+                INSERT INTO {log}(record_id) VALUES (NEW.id);
+            END;
+            CREATE TRIGGER IF NOT EXISTS {log}_update AFTER UPDATE ON {name} WHEN NEW.id IS NOT NULL BEGIN
+                DELETE FROM {log} WHERE record_id IN (OLD.id, NEW.id);
+                INSERT INTO {log}(record_id) VALUES (NEW.id);
+            END;
+            CREATE TRIGGER IF NOT EXISTS {log}_delete AFTER DELETE ON {name} BEGIN
+                DELETE FROM {log} WHERE record_id=OLD.id;
+            END;
+            """, tx);
     }
 
     // Independent trackers timestamp the same transition slightly differently.
@@ -119,6 +208,8 @@ internal sealed class DatabaseMerge
         // A client may only discover a new friendship on its next two-minute
         // refresh. Ignore name and trust edits when finding a real reversal.
         Guard("friend_log_history", "type=NEW.type", 180, "'Friend','Unfriend'");
+        foreach (var table in tables)
+            if (Tracked(table)) Track(table, tx);
         tx.Commit();
     }
 
@@ -154,7 +245,10 @@ internal sealed class DatabaseMerge
 
     private MergePage Read(Table table, long cursor, long after, CancellationToken ct)
     {
-        using var cmd = Command($"SELECT rowid,{table.Columns} FROM {table.Name} WHERE rowid>@p0 ORDER BY rowid LIMIT {PageSize + 1}", null, cursor);
+        var source = Tracked(table)
+            ? $"SELECT seq,{table.Columns} FROM vrcx_rev_{table.Name} JOIN {table.Name} ON id=record_id WHERE seq>@p0 ORDER BY seq"
+            : $"SELECT rowid,{table.Columns} FROM {table.Name} WHERE rowid>@p0 ORDER BY rowid";
+        using var cmd = Command($"{source} LIMIT {PageSize + 1}", null, cursor);
         using var reader = cmd.ExecuteReader();
         var rows = new List<string?[]>();
         var chars = 0;
@@ -196,19 +290,46 @@ internal sealed class DatabaseMerge
                 Execute($"CREATE INDEX IF NOT EXISTS sync_{table.Name}_idx ON {table.Name} ({keys[0]},{keys[1]})");
         }
         if (table.Update != null) sql += " ON CONFLICT DO UPDATE SET " + table.Update;
+        if (table.Resolve != null)
+            sql += " ON CONFLICT(id) DO UPDATE SET " + string.Join(",", columns.Skip(1).Select(c => $"{c}=excluded.{c}"));
         using var tx = db.BeginTransaction();
         using var cmd = Command(sql, tx, columns.Cast<object>().ToArray());
+        using var lookup = table.Resolve == null ? null :
+            Command($"SELECT {table.Columns} FROM {table.Name} WHERE id=@p0", tx, "");
         foreach (var row in page.Rows)
         {
             ct.ThrowIfCancellationRequested();
             if (row == null || row.Length != columns.Length || row[0] == null)
                 throw new InvalidDataException("Invalid sync row.");
-            for (int i = 0; i < row.Length; ++i)
-                cmd.Parameters[i].Value = (object?)row[i] ?? DBNull.Value;
+            var incoming = row;
+            if (lookup != null)
+            {
+                lookup.Parameters[0].Value = row[0];
+                using var reader = lookup.ExecuteReader();
+                if (reader.Read())
+                {
+                    var stored = new string?[columns.Length];
+                    for (int i = 0; i < stored.Length; ++i)
+                        stored[i] = reader.IsDBNull(i) ? null : Convert.ToString(reader.GetValue(i), CultureInfo.InvariantCulture);
+                    reader.Close();
+                    if (stored.SequenceEqual(row)) continue;
+                    incoming = table.Resolve!(stored, row);
+                    if (stored.SequenceEqual(incoming))
+                    {
+                        // A client can overwrite an old, previously acknowledged ID with
+                        // stale data. Return the winning record even past its download cursor.
+                        if (peer == null && Tracked(table))
+                            Execute($"INSERT OR REPLACE INTO vrcx_rev_{table.Name}(record_id) VALUES (@p0)", tx, row[0]!);
+                        continue;
+                    }
+                }
+            }
+            for (int i = 0; i < incoming.Length; ++i)
+                cmd.Parameters[i].Value = (object?)incoming[i] ?? DBNull.Value;
             Changes += cmd.ExecuteNonQuery();
         }
         if (peer != null && table.Incremental)
-            Execute("INSERT OR REPLACE INTO vrcx_sync_cursor VALUES (@p0,@p1,@p2,@p3)", tx, peer, table.Name, sent, page.Cursor);
+            Execute("INSERT OR REPLACE INTO vrcx_sync_cursor VALUES (@p0,@p1,@p2,@p3)", tx, peer, CursorName(table), sent, page.Cursor);
         ct.ThrowIfCancellationRequested();
         tx.Commit();
     }
@@ -231,13 +352,14 @@ internal sealed class DatabaseMerge
             long sent = 0, received = 0;
             if (table.Incremental)
             {
-                using var cmd = Command("SELECT sent,received FROM vrcx_sync_cursor WHERE peer=@p0 AND name=@p1", null, peer, table.Name);
+                using var cmd = Command("SELECT sent,received FROM vrcx_sync_cursor WHERE peer=@p0 AND name=@p1", null, peer, CursorName(table));
                 using var reader = cmd.ExecuteReader();
                 if (reader.Read())
                 {
                     // Revisit recent rows to pick up completed session durations.
-                    sent = Math.Max(0, reader.GetInt64(0) - 32);
-                    received = Math.Max(0, reader.GetInt64(1) - 32);
+                    int overlap = Tracked(table) ? 0 : 32;
+                    sent = Math.Max(0, reader.GetInt64(0) - overlap);
+                    received = Math.Max(0, reader.GetInt64(1) - overlap);
                 }
             }
             bool uploading = true;
@@ -269,9 +391,13 @@ internal sealed class DatabaseMerge
             {
                 timeout.CancelAfter(TimeSpan.FromSeconds(30));
                 var upload = await Receive(stream, ct);
-                var download = downloading && !table.UploadOnly ? Read(table, upload.After, upload.Cursor, ct)
+                // A tracked upload can change the winner for a row this peer has already
+                // seen. Include that revision in this response, even on a later upload page.
+                bool tracked = Tracked(table);
+                if (tracked) Apply(table, upload, ct);
+                var download = (downloading || tracked) && !table.UploadOnly ? Read(table, upload.After, upload.Cursor, ct)
                     : new MergePage(table.Name, upload.After, upload.Cursor, false, []);
-                Apply(table, upload, ct);
+                if (!tracked) Apply(table, upload, ct);
                 await Send(stream, download, ct);
                 if (!download.More && !upload.More) break;
                 downloading = download.More;
