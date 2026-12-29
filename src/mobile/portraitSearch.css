@@ -1,0 +1,181 @@
+/* Keep the query and all five search destinations reachable above the results. */
+.phone .search-tools {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    flex: none;
+    gap: 8px;
+    margin-bottom: 0;
+}
+
+.phone .search-query {
+    flex: none;
+    gap: 6px;
+}
+
+.phone .search-submit {
+    background: var(--phone-accent);
+    color: var(--sidebar);
+}
+
+.phone :is(.search-query, .favorites-toolbar) [data-align='inline-end']:has(> button) {
+    margin: 0;
+    padding: 0 2px;
+}
+
+.phone :is(.search-query, .favorites-toolbar) [data-align='inline-end'] > button {
+    width: 36px;
+    margin: 0;
+}
+
+.phone .search-query > button,
+.phone .favorites-toolbar [aria-haspopup='menu'] {
+    width: 42px;
+    height: 42px;
+    margin: 0;
+}
+
+.phone .search-query [data-slot='input-group'],
+.phone .favorites-toolbar [data-slot='input-group'] {
+    height: 42px;
+}
+
+.phone .search-tools [role='tablist'] {
+    flex-wrap: wrap;
+    width: 100%;
+    height: auto;
+}
+
+.phone .search-tools [role='tab'] {
+    flex: 1 0 auto;
+    height: auto;
+    min-height: 38px;
+    padding-inline: 5px;
+    font-size: clamp(12px, 3.4vw, 14px);
+}
+
+.phone .search-filters {
+    justify-content: flex-start;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-bottom: 6px;
+    font-size: 13px;
+}
+
+.phone .search-filters label {
+    min-height: 36px;
+    margin: 0;
+}
+
+.phone .search-filters [data-slot='select-trigger'] {
+    flex: 1 1 130px;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.phone .search-filters > span {
+    flex: 1;
+}
+
+.phone .search-pagination {
+    height: 50px;
+}
+
+.phone .search-pagination button {
+    min-height: 40px;
+    padding-inline: 16px;
+}
+
+@media (max-width: 760px) {
+    .phone [data-view='search'] [data-slot='item-group'] {
+        grid-template-columns: repeat(auto-fill, minmax(min(46%, 165px), 1fr)) !important;
+        gap: 10px;
+    }
+
+    .phone [data-view='search'] [data-slot='item-group'] [data-slot='item'] {
+        align-content: start;
+        gap: 8px;
+        padding: 8px;
+    }
+
+    .phone .search-result-title {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    .phone [data-view='search'] .x-hover-list [data-slot='item-title'] {
+        flex-wrap: wrap;
+        row-gap: 3px;
+    }
+
+    /* A group picker and a list share the same space on phones. */
+    .phone .favorites-toolbar {
+        gap: 8px;
+    }
+
+    .phone .favorites-toolbar > div {
+        display: flex;
+        flex: 0 0 100%;
+        min-width: 0;
+        gap: 8px;
+    }
+
+    .phone .favorites-groups-toggle {
+        display: inline-flex;
+        max-width: 55%;
+        min-height: 40px;
+    }
+
+    .phone .favorites-toolbar [data-slot='select-trigger'] {
+        flex: 1;
+        height: 40px;
+        min-width: 0;
+    }
+
+    .phone .favorites-toolbar [data-slot='select-trigger'] > span {
+        min-width: 0;
+    }
+
+    .phone .favorites-toolbar [data-slot='toggle-group-item'] {
+        min-width: 38px;
+        font-size: 13px;
+    }
+
+    .phone .favorites-splitter > [data-slot='resizable-handle'],
+    .phone .favorites-splitter:not(.show-favorite-groups) > :first-child,
+    .phone .favorites-splitter.show-favorite-groups > :last-child {
+        display: none;
+    }
+
+    .phone .favorites-splitter > [data-slot='resizable-panel'] {
+        flex: 1 1 100% !important;
+        min-width: 0;
+    }
+
+    .phone .favorites-splitter > [data-slot='resizable-panel'] > div {
+        padding-inline: 0;
+    }
+
+    .phone .favorites-splitter .group-item,
+    .phone .favorites-content-title {
+        overflow-wrap: anywhere;
+    }
+
+    .phone .favorites-splitter .group-item.is-active {
+        background: var(--phone-highlight);
+    }
+
+    .phone .favorites-content-title > div:last-child {
+        flex: none;
+    }
+}
+
+@media (max-width: 479px) {
+    .phone .favorites-splitter :is(.favorites-card-list, .favorites-search-grid) {
+        grid-template-columns: minmax(0, 1fr);
+        --favorites-card-min-width: 0px !important;
+        --favorites-card-target-width: 100% !important;
+    }
+}

@@ -2,6 +2,7 @@
     <div class="x-container">
         <div class="flex flex-col h-full min-h-0 pb-0">
             <FavoritesToolbar
+                v-model:groups-open="groupsOpen"
                 :sort-value="sortFavorites ? 'date' : 'name'"
                 v-model:search-query="friendFavoriteSearch"
                 :search-placeholder="t('view.favorite.worlds.search')"
@@ -20,6 +21,7 @@
                 ref="splitterGroupRef"
                 direction="horizontal"
                 class="flex-1 min-h-0 favorites-splitter"
+                :class="{ 'show-favorite-groups': groupsOpen }"
                 @layout="handleLayout">
                 <ResizablePanel
                     ref="splitterPanelRef"
@@ -432,6 +434,7 @@
     const friendFavoriteSearchResults = ref([]);
     const friendEditMode = ref(false);
     const friendToolbarMenuOpen = ref(false);
+    const groupsOpen = ref(false);
 
     const {
         selectedGroup,
@@ -581,6 +584,7 @@
      * @param key
      */
     function handleGroupClick(type, key) {
+        groupsOpen.value = false;
         if (hasSearchInput.value) {
             friendFavoriteSearch.value = '';
             doSearchFriendFavorites('');

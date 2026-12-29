@@ -1,6 +1,7 @@
 <template>
     <component
         :is="toggle ? 'label' : 'div'"
+        data-slot="settings-item"
         class="-mx-2 flex min-h-8 items-center justify-between gap-6 rounded-md p-2 transition-colors has-[[data-slot=switch]:disabled]:cursor-not-allowed"
         :class="{ 'cursor-pointer hover:bg-accent': toggle }">
         <div class="flex flex-col gap-0.5 min-w-0 flex-1">

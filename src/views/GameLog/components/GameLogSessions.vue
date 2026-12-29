@@ -1,5 +1,5 @@
 <template>
-    <div class="flex h-full flex-col overflow-hidden">
+    <div class="game-log-sessions flex h-full flex-col overflow-hidden">
         <div class="flex shrink-0 items-center gap-2 border-b border-border px-0 pb-4">
             <div
                 ref="filterScrollerRef"
@@ -46,7 +46,7 @@
                             :locale="locale"
                             :max-value="todayDate"
                             :maximum-days="sessionsDateRangeMaxDays"
-                            :number-of-months="2"
+                            :number-of-months="singleMonth ? 1 : 2"
                             :week-starts-on="weekStartsOn"
                             :is-date-unavailable="isDateUnavailable" />
                         <div class="mt-3 flex justify-end gap-2">
@@ -130,7 +130,7 @@
 
 <script setup>
     import { computed, nextTick, ref, watch } from 'vue';
-    import { useInfiniteScroll, useIntersectionObserver, useResizeObserver } from '@vueuse/core';
+    import { useInfiniteScroll, useIntersectionObserver, useMediaQuery, useResizeObserver } from '@vueuse/core';
     import { storeToRefs } from 'pinia';
     import { useI18n } from 'vue-i18n';
     import { fromDate, getLocalTimeZone, today } from '@internationalized/date';
@@ -214,6 +214,7 @@
     const dateRange = ref(undefined);
     const calendarTimeZone = getLocalTimeZone();
     const todayDate = today(calendarTimeZone);
+    const singleMonth = window.vrcxMobile && useMediaQuery('(max-width: 760px)');
     const searchAutoFillAttempts = ref(0);
     const hasResolvedInitialLoad = ref(false);
     const showInitialSkeleton = computed(

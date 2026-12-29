@@ -1,5 +1,5 @@
 <template>
-    <section class="shrink-0 border-b p-2 text-xs">
+    <section class="phone-log-tools shrink-0 border-b p-2 text-xs">
         <div class="flex items-center gap-2">
             <Button class="flex-1" variant="outline" :disabled="busy" @click="choose('importLog')">
                 <i class="ri-file-upload-line" /> Import log

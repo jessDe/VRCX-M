@@ -9,7 +9,7 @@
                 ref="tableScrollRef"
                 :class="['max-w-full overflow-auto relative', autoHeight && 'flex-1 min-h-0']"
                 :style="tableStyle">
-                <Table :class="tableClassValue" :style="tableElementStyle">
+                <Table :class="tableClassValue" :style="tableElementStyle" :data-range="mobileRange">
                     <colgroup>
                         <col v-for="col in table.getVisibleLeafColumns()" :key="col.id" :style="getColStyle(col)" />
                     </colgroup>
@@ -208,6 +208,7 @@
                                             <TableCell
                                                 v-for="cell in row.getVisibleCells()"
                                                 :key="cell.id"
+                                                :data-column="cell.column.id"
                                                 :class="getCellClass(cell)"
                                                 :style="getPinnedStyle(cell.column)">
                                                 <FlexRender
@@ -229,6 +230,7 @@
                                     <TableCell
                                         v-for="cell in row.getVisibleCells()"
                                         :key="cell.id"
+                                        :data-column="cell.column.id"
                                         :class="getCellClass(cell)"
                                         :style="getPinnedStyle(cell.column)">
                                         <FlexRender :render="cell.column.columnDef.cell" :props="cell.getContext()" />
@@ -622,6 +624,12 @@
                 props.onPageChange(page);
             }
         }
+    });
+
+    const mobileRange = computed(() => {
+        if (!window.vrcxMobile || !props.showPagination || !props.totalItems) return;
+        const start = (currentPage.value - 1) * pageSizeProxy.value;
+        return `${start + 1}–${Math.min(start + pageSizeProxy.value, props.totalItems)} / ${props.totalItems}`;
     });
 
     const sortBy = computed(() => props.table.atoms?.sorting?.get() ?? []);

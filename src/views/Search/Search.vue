@@ -5,7 +5,7 @@
             :unmount-on-hide="false"
             aria-label="Search tabs"
             class="flex flex-col min-h-0 flex-1">
-            <div class="mt-0 mx-0 mb-2 flex items-center gap-5">
+            <div class="search-tools mt-0 mx-0 mb-2 flex items-center gap-5">
                 <TabsList>
                     <TabsTrigger value="user">{{ t('view.search.user.header') }}</TabsTrigger>
                     <TabsTrigger value="world">{{ t('view.search.world.header') }}</TabsTrigger>
@@ -13,14 +13,24 @@
                     <TabsTrigger value="group">{{ t('view.search.group.header') }}</TabsTrigger>
                     <TabsTrigger value="marketplace">{{ t('view.search.marketplace.header') }}</TabsTrigger>
                 </TabsList>
-                <div class="flex min-w-0 flex-1 items-center">
+                <div class="search-query flex min-w-0 flex-1 items-center">
                     <InputGroupSearch
                         :model-value="searchText"
                         :placeholder="searchPlaceholder"
+                        :aria-label="searchPlaceholder"
+                        enterkeyhint="search"
                         style="flex: 1"
                         clearable
                         @input="updateSearchText"
                         @keyup.enter="search" />
+                    <Button
+                        v-if="mobile"
+                        class="search-submit"
+                        size="icon"
+                        :ariaLabel="t('nav_tooltip.search')"
+                        @click="search">
+                        <ArrowRight />
+                    </Button>
                     <TooltipWrapper side="bottom" :content="t('view.search.clear_results_tooltip')">
                         <Button
                             class="rounded-full ml-2"
@@ -35,7 +45,7 @@
             </div>
             <TabsContent value="user" class="flex flex-col min-h-0 flex-1">
                 <div class="flex flex-col min-h-0" style="flex: 9">
-                    <div class="shrink-0 mb-3 flex justify-end">
+                    <div class="search-filters shrink-0 mb-3 flex justify-end">
                         <label class="inline-flex items-center gap-2 ml-2">
                             <Checkbox v-model="searchUserSortByLastLoggedIn" />
                             <span>{{ t('view.search.user.sort_by_last_logged_in') }}</span>
@@ -101,7 +111,7 @@
             </TabsContent>
             <TabsContent value="world" class="flex flex-col min-h-0 flex-1">
                 <div class="flex flex-col min-h-0" style="flex: 9">
-                    <div class="inline-flex justify-end mb-4 w-full shrink-0 gap-2">
+                    <div class="search-filters inline-flex justify-end mb-4 w-full shrink-0 gap-2">
                         <label class="inline-flex items-center gap-2">
                             <Checkbox v-model="searchWorldLabs" />
                             <span>{{ t('view.search.world.community_lab') }}</span>
@@ -150,7 +160,9 @@
                                         </ItemHeader>
                                         <ItemContent class="min-w-0">
                                             <TooltipWrapper side="top" :content="world.name">
-                                                <ItemTitle class="truncate w-auto">{{ world.name }}</ItemTitle>
+                                                <ItemTitle class="search-result-title truncate w-auto">{{
+                                                    world.name
+                                                }}</ItemTitle>
                                             </TooltipWrapper>
                                             <ItemDescription v-if="world.occupants" class="line-clamp-1 text-xs">
                                                 {{ world.authorName }} ({{ world.occupants }})
@@ -175,7 +187,7 @@
             </TabsContent>
             <TabsContent value="avatar" class="flex flex-col min-h-0 flex-1">
                 <div class="flex flex-col min-h-0" style="flex: 9">
-                    <div class="shrink-0 mb-3 flex items-center justify-end gap-2">
+                    <div class="search-filters shrink-0 mb-3 flex items-center justify-end gap-2">
                         <Select
                             v-if="avatarRemoteDatabaseProviderList.length > 0"
                             :model-value="avatarRemoteDatabaseProvider"
@@ -197,7 +209,11 @@
                         <span v-else class="text-sm text-muted-foreground">
                             {{ t('view.search.avatar.no_provider') }}
                         </span>
-                        <Button size="sm" variant="outline" @click="isAvatarProviderDialogVisible = true">
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            :ariaLabel="t('view.search.avatar.search_provider')"
+                            @click="isAvatarProviderDialogVisible = true">
                             <Settings class="size-4" />
                         </Button>
                     </div>
@@ -233,7 +249,9 @@
                                         </ItemHeader>
                                         <ItemContent class="min-w-0">
                                             <TooltipWrapper side="top" :content="avatar.name">
-                                                <ItemTitle class="truncate w-auto">{{ avatar.name }}</ItemTitle>
+                                                <ItemTitle class="search-result-title truncate w-auto">{{
+                                                    avatar.name
+                                                }}</ItemTitle>
                                             </TooltipWrapper>
                                             <ItemDescription class="line-clamp-1 text-xs">
                                                 {{ avatar.authorName }}
@@ -279,7 +297,9 @@
                                     </ItemHeader>
                                     <ItemContent class="min-w-0">
                                         <TooltipWrapper side="top" :content="avatar.name">
-                                            <ItemTitle class="truncate w-auto">{{ avatar.name }}</ItemTitle>
+                                            <ItemTitle class="search-result-title truncate w-auto">{{
+                                                avatar.name
+                                            }}</ItemTitle>
                                         </TooltipWrapper>
                                         <ItemDescription class="line-clamp-1 text-xs">
                                             {{ avatar.authorName }}
@@ -351,7 +371,7 @@
 
 <script setup>
     import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-    import { Settings, Trash2, User, Users } from 'lucide-vue-next';
+    import { ArrowRight, Settings, Trash2, User, Users } from 'lucide-vue-next';
     import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
     import IconFrame from '@/components/IconFrame.vue';
     import { DataTableEmpty } from '@/components/ui/data-table';
@@ -404,6 +424,7 @@
     const { t } = useI18n();
     const { userImage } = useUserDisplay();
 
+    const mobile = !!window.vrcxMobile;
     const activeSearchTab = ref('user');
 
     // Keyboard shortcuts: Alt+Left (prev page) / Alt+Right (next page)

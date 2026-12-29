@@ -28,7 +28,9 @@ The [device flow](https://next.vrchat.community/reference/create-device-code) ke
 
 In Docker mode the server records the Feed and friendship transitions, including during reconnects. The phone can show live notifications and refreshes saved events on sync. It does not start a second recorder during an outage. Direct PC and standalone modes keep local recording. Phone game logs still come from the selected local file or folder.
 
-**Friends** shows the PC friends sidebar. Use **Feed**, **Search**, and **Notification** for the corresponding PC views. **More** opens the other available views, including friend locations, instances, favorites, friend list and history, moderation, avatars, charts and settings. Tap your display name for your profile. Swipe wide tables and tab strips horizontally.
+**Friends** shows your friends and groups. Tap your profile picture in the header to open your profile, or **PC** for the synced library. **Feed**, **Search** and **Notification** are always in the bottom bar. On phones, activity rows put the name and date above the details. Tap the chevron to expand a Feed entry.
+
+**More** includes favorites, settings, game logs, avatars, charts and dashboards. The back arrow returns to the same place in **More**. Use **Groups** in Favorites to pick a collection. In **Friend List**, tap the three dots for loading options or **Table View** to browse the full desktop columns. In **Game Log**, tap the folder icon to import a log or watch a folder.
 
 Choose **More → New Dashboard** to build a dashboard. Tap the pencil in its header to edit it again. Under **More → Settings → Interface**, select the PC theme, font and language.
 
@@ -49,7 +51,7 @@ First enable full logging in VRChat under **Quick Menu → Settings → Debug**.
 - **iOS** — Look under **Files → On My iPhone → VRChat**. Select the folder containing the logs if Files allows it, or pick an individual log.
 - **Android** — Use **Main Menu → Settings → Debug → Share Log File** and save a copy in a dedicated folder such as Downloads/VRChat. Export again after playing. VRCX can only see the copies you share.
 
-In **More → Game Log**, use **Import log** for one .txt or .log file (extract archives first) or **Watch folder** for recurring checks. Watching checks the newest eight matching files directly in the folder every 30 seconds in the foreground and on return. It looks for output_log* and VRChat* text or log files and Player.log. The limit per file is 64 MB and 50,000 events. Watching ends when you stop it, switch to native mode, sign out or restart the app.
+In **More → Game Log**, tap the folder icon, then choose **Import log** for one .txt or .log file (extract archives first) or **Watch folder** for recurring checks. Watching checks the newest eight matching files directly in the folder every 30 seconds in the foreground and on return. It looks for output_log* and VRChat* text or log files and Player.log. The limit per file is 64 MB and 50,000 events. Watching ends when you stop it, switch to native mode, sign out or restart the app.
 
 The importer reads VRChat room visits, player arrivals and departures using the phone's local time zone. Durations depend on the closing events in the log. Repeated imports skip duplicates. Imported history merges with the paired PC. Stopping a watch leaves imported history intact.
 

@@ -1,5 +1,5 @@
 <template>
-    <div class="py-0.5">
+    <div class="session-entry py-0.5">
         <!-- Aggregated session join group -->
         <template v-if="event.type === 'JoinGroup'">
             <Collapsible v-model:open="isExpanded">

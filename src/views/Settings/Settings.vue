@@ -1,7 +1,7 @@
 <template>
     <div class="x-container flex w-full flex-col">
         <div class="mx-auto flex w-full max-w-2xl flex-col">
-            <div class="shrink-0 p-1.5">
+            <div class="settings-title shrink-0 p-1.5">
                 <span class="text-lg font-semibold text-foreground">{{ t('view.settings.header') }}</span>
             </div>
             <TabsUnderline :default-value="settingsTabs[0].value" :items="settingsTabs" :unmount-on-hide="false" fill>
@@ -49,16 +49,18 @@
     import VrTab from './components/Tabs/VrTab.vue';
 
     const { t } = useI18n();
-    const settingsTabs = computed(() => [
-        { value: 'system', label: t('view.settings.category.system') },
-        { value: 'interface', label: t('view.settings.category.interface') },
-        { value: 'social', label: t('view.settings.category.social') },
-        { value: 'notifications', label: t('view.settings.category.notifications') },
-        { value: 'vr', label: t('view.settings.category.vr') },
-        { value: 'media', label: t('view.settings.category.media') },
-        { value: 'integrations', label: t('view.settings.category.integrations') },
-        { value: 'advanced', label: t('view.settings.category.advanced') }
-    ].filter(({ value }) => !window.vrcxMobile || ['interface', 'social', 'notifications'].includes(value)));
+    const settingsTabs = computed(() =>
+        [
+            { value: 'system', label: t('view.settings.category.system') },
+            { value: 'interface', label: t('view.settings.category.interface') },
+            { value: 'social', label: t('view.settings.category.social') },
+            { value: 'notifications', label: t('view.settings.category.notifications') },
+            { value: 'vr', label: t('view.settings.category.vr') },
+            { value: 'media', label: t('view.settings.category.media') },
+            { value: 'integrations', label: t('view.settings.category.integrations') },
+            { value: 'advanced', label: t('view.settings.category.advanced') }
+        ].filter(({ value }) => !window.vrcxMobile || ['interface', 'social', 'notifications'].includes(value))
+    );
 
     onBeforeMount(() => {
         const menuItem = document.querySelector('li[role="menuitem"].is-active');

@@ -1,6 +1,7 @@
 <template>
     <div class="x-container x-container--auto-height" ref="notificationsRef">
         <DataTableLayout
+            class="activity-log"
             :table="table"
             :loading="isNotificationsLoading"
             auto-height

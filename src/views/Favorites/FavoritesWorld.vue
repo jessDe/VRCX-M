@@ -2,6 +2,7 @@
     <div class="x-container">
         <div class="flex flex-col h-full min-h-0 pb-0">
             <FavoritesToolbar
+                v-model:groups-open="groupsOpen"
                 :sort-value="worldSortValue"
                 :extra-sort-options="worldExtraSortOptions"
                 v-model:search-query="worldFavoriteSearch"
@@ -23,6 +24,7 @@
                 ref="splitterGroupRef"
                 direction="horizontal"
                 class="flex-1 min-h-0 favorites-splitter"
+                :class="{ 'show-favorite-groups': groupsOpen }"
                 @layout="handleLayout">
                 <ResizablePanel
                     ref="splitterPanelRef"
@@ -484,6 +486,7 @@
     const refreshCancelToken = ref(null);
     const worldEditMode = ref(false);
     const worldToolbarMenuOpen = ref(false);
+    const groupsOpen = ref(false);
     const worldSortMode = ref('none');
     const worldSearchMode = ref('name');
 
@@ -756,6 +759,7 @@
      * @param key
      */
     function handleGroupClick(type, key) {
+        groupsOpen.value = false;
         if (hasSearchInput.value) {
             worldFavoriteSearch.value = '';
             doSearchWorldFavorites('');

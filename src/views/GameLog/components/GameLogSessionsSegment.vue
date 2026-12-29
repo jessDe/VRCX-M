@@ -3,7 +3,7 @@
         <!-- Session header: sticky + clickable to collapse -->
         <button
             type="button"
-            class="sticky top-0 z-[5] flex items-center gap-2 px-3 py-2 bg-muted/80 backdrop-blur-sm w-full text-left border-none cursor-pointer hover:bg-muted transition-colors border-b border-border"
+            class="session-heading sticky top-0 z-[5] flex items-center gap-2 px-3 py-2 bg-muted/80 backdrop-blur-sm w-full text-left border-none cursor-pointer hover:bg-muted transition-colors border-b border-border"
             @click="collapsed = !collapsed">
             <ChevronRight
                 class="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150"

@@ -1,0 +1,260 @@
+/* The sidebar is the full Friends page on the phone. Keep its virtual rows measurable. */
+.phone .x-aside-container {
+    padding: 6px 12px 0;
+}
+
+.phone .x-aside-container > div:first-child {
+    align-items: center !important;
+}
+
+.phone .x-aside-container .search-container button {
+    height: 42px;
+    border-radius: 12px;
+}
+
+.phone .x-aside-container .search-container + div {
+    margin: 0;
+    gap: 0;
+}
+
+.phone .search-container + div > button {
+    width: 42px;
+    height: 42px;
+}
+
+.phone .search-container + div > button svg {
+    width: 18px;
+    height: 18px;
+}
+
+.phone .x-aside-container .zero-margin-tabs {
+    flex: 1;
+    margin-top: 0 !important;
+}
+
+.phone .x-aside-container [role='tab'][aria-selected='true'] {
+    color: var(--phone-accent);
+    border-color: var(--phone-accent);
+}
+
+.phone .x-aside-container [data-index] > .cursor-pointer:has(> .lucide-chevron-down) {
+    min-height: 36px;
+    letter-spacing: 0.045em;
+    color: var(--muted-foreground);
+    font-weight: 600;
+}
+
+.phone .x-aside-container [data-index] > [data-slot='context-menu-trigger']:has(.status-icon) {
+    font-size: 15px;
+    min-height: 58px;
+    padding-inline: 0;
+}
+
+.phone .x-aside-container [data-index] .status-icon {
+    width: 42px;
+    height: 42px;
+    margin-right: 12px;
+}
+
+.phone .x-aside-container [data-index] .status-icon + div {
+    height: auto;
+    gap: 3px;
+}
+
+.phone .x-aside-container [data-index] .status-icon + div > :nth-child(2) {
+    font-size: 13px !important;
+    color: var(--muted-foreground);
+}
+
+.phone .friend-list-options,
+.phone .friend-list-sort {
+    display: none;
+}
+
+@media (max-width: 760px) {
+    .phone .friend-view {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 10px;
+    }
+
+    .phone .friend-view__toolbar {
+        flex-direction: column-reverse;
+        align-items: stretch;
+        padding: 0;
+        gap: 8px;
+    }
+
+    .phone .friend-view__tabs [role='tablist'] {
+        width: 100%;
+        height: auto;
+    }
+
+    .phone .friend-view__tabs [role='tab'] {
+        flex: 1;
+        min-width: max-content;
+    }
+
+    .phone .friend-view__actions {
+        flex-wrap: nowrap;
+        gap: 6px;
+    }
+
+    .phone .friend-view__row {
+        grid-template-columns: repeat(var(--friend-grid-columns, 1), minmax(0, 1fr));
+    }
+
+    .phone .friend-list-tools {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+        margin: 0;
+    }
+
+    .phone .friend-list-tools > div:first-child {
+        display: grid;
+        grid-template-columns: auto minmax(0, 2fr) minmax(0, 3fr) auto;
+        gap: 6px;
+        margin: 0;
+    }
+
+    .phone .friend-list-tools :is([data-slot='input-group'], [data-slot='select-trigger']),
+    .phone .moderation-tools :is([data-slot='input-group'], [data-slot='select-trigger']) {
+        width: 100%;
+        min-width: 0;
+        height: 40px;
+        margin: 0;
+    }
+
+    .phone .friend-list-options {
+        display: inline-flex;
+    }
+
+    .phone .friend-list-sort {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+        color: var(--muted-foreground);
+    }
+
+    .phone #friend-list-actions[data-open='false'] {
+        display: none;
+    }
+
+    .phone #friend-list-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+        max-height: 25dvh;
+        overflow-y: auto;
+    }
+
+    .phone #friend-list-actions > div:last-child {
+        display: contents;
+    }
+
+    .phone #friend-list-actions :is(div, button) {
+        margin-right: 0;
+        white-space: normal;
+        height: auto;
+        font-size: 12px;
+    }
+
+    /* Show the key profile fields by default. Table View retains all PC columns. */
+    .phone .compact-friends table {
+        display: block;
+        width: 100% !important;
+        min-width: 0 !important;
+    }
+
+    .phone .compact-friends :is(colgroup, thead) {
+        display: none;
+    }
+
+    .phone .compact-friends tbody {
+        display: block;
+    }
+
+    .phone .compact-friends tbody tr:has([data-column]) {
+        display: grid;
+        grid-template-columns: auto auto minmax(0, 1fr) auto;
+        grid-template-areas:
+            'select photo person number'
+            'select photo status status';
+        align-items: center;
+        padding: 10px 12px;
+        row-gap: 4px;
+    }
+
+    .phone .compact-friends td[data-column] {
+        display: none;
+        padding: 0;
+        min-width: 0;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    .phone .compact-friends td[data-column='displayName'] {
+        grid-area: person;
+        display: block;
+        font-size: 15px;
+        font-weight: 600;
+    }
+
+    .phone .compact-friends td[data-column='friendNumber'] {
+        grid-area: number;
+        display: block;
+        margin-left: 6px;
+        color: var(--muted-foreground);
+    }
+
+    .phone .compact-friends td[data-column='avatar'] {
+        grid-area: photo;
+        display: block;
+        margin-right: 10px;
+    }
+
+    .phone .compact-friends [data-slot='avatar'] {
+        width: 38px;
+        height: 38px;
+    }
+
+    .phone .compact-friends td[data-column='bulkSelect'] {
+        grid-area: select;
+        display: block;
+        margin-right: 8px;
+    }
+
+    .phone .compact-friends td[data-column='status'] {
+        grid-area: status;
+        display: block;
+        color: var(--muted-foreground);
+    }
+
+    .phone .moderation-tools {
+        display: grid;
+        grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto auto;
+        gap: 6px;
+        margin-bottom: 8px;
+    }
+
+    .phone .moderation-tools button {
+        margin-right: 0;
+    }
+
+    .phone .activity-log td[data-column='created'] {
+        grid-area: date;
+        font-size: 12px;
+        color: var(--muted-foreground);
+    }
+
+    .phone .activity-log td[data-column='sourceDisplayName'] {
+        grid-area: person;
+        font-weight: 600;
+    }
+
+    .phone .activity-log td[data-column='targetDisplayName'] {
+        grid-area: detail;
+    }
+}

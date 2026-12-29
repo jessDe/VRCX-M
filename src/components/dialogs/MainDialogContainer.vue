@@ -24,7 +24,7 @@
         DropdownMenuTrigger
     } from '@/components/ui/dropdown-menu';
     import { Dialog, DialogContent } from '@/components/ui/dialog';
-    import { ArrowLeft } from 'lucide-vue-next';
+    import { ArrowLeft, ChevronDown, ChevronUp } from 'lucide-vue-next';
     import { Button } from '@/components/ui/button';
     import { TooltipWrapper } from '@/components/ui/tooltip';
     import { computed, ref, watch } from 'vue';
@@ -186,6 +186,29 @@
     }
 
     const mobile = !!window.vrcxMobile;
+    const detail = computed(() => {
+        if (!mobile) return null;
+        switch (activeType.value) {
+            case 'user':
+                return userStore.userDialog;
+            case 'group':
+                return groupStore.groupDialog;
+            case 'avatar':
+                return avatarStore.avatarDialog;
+            case 'world':
+                return worldStore.worldDialog;
+            default:
+                return null;
+        }
+    });
+    const summaryOpen = ref(true);
+    watch(
+        () => detail.value?.id,
+        () => {
+            summaryOpen.value = true;
+        }
+    );
+
     const textureUrl = computed(() => {
         const profile = userStore.userDialog.publicProfileRef;
         if (profile?.backgroundType !== 'texture') return '';
@@ -256,7 +279,31 @@
 
 <template>
     <Dialog v-if="isOpen" v-model:open="isOpen">
-        <DialogContent :class="dialogClass" style="top: 10vh" :show-close-button="mobile" :style="dialogStyle">
+        <DialogContent
+            :class="dialogClass"
+            style="top: 10vh"
+            :show-close-button="mobile"
+            :style="dialogStyle"
+            :data-mobile-detail="detail ? activeType : undefined"
+            :data-summary-open="detail ? summaryOpen : undefined">
+            <header v-if="detail" class="phone-detail-header">
+                <Button
+                    v-if="shouldShowBreadcrumbs"
+                    variant="ghost"
+                    size="icon"
+                    :aria-label="backCrumbLabel"
+                    @click="handleBreadcrumbClick(dialogCrumbs.length - 2)">
+                    <ArrowLeft />
+                </Button>
+                <strong class="min-w-0 flex-1 truncate">
+                    {{ detail.ref?.displayName || detail.ref?.name || detail.id }}
+                </strong>
+                <Button variant="ghost" :aria-expanded="summaryOpen" @click="summaryOpen = !summaryOpen">
+                    {{ summaryOpen ? 'Details' : 'Overview' }}
+                    <ChevronUp v-if="summaryOpen" />
+                    <ChevronDown v-else />
+                </Button>
+            </header>
             <Breadcrumb
                 v-if="shouldShowBreadcrumbs"
                 class="mb-2 flex-shrink-0 rounded-xl bg-(--profile-card) w-fit pr-4">

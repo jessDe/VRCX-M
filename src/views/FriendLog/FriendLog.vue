@@ -1,6 +1,7 @@
 <template>
     <div class="x-container x-container--auto-height" ref="friendLogRef">
         <DataTableLayout
+            class="activity-log"
             :table="table"
             :loading="friendLogTable.loading"
             auto-height

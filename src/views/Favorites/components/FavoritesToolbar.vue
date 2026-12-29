@@ -1,6 +1,16 @@
 <template>
-    <div class="flex items-center justify-between gap-3 mb-3 flex-wrap">
+    <div class="favorites-toolbar flex items-center justify-between gap-3 mb-3 flex-wrap">
         <div>
+            <Button
+                v-if="mobile"
+                class="favorites-groups-toggle hidden"
+                :variant="groupsOpen ? 'secondary' : 'outline'"
+                :aria-expanded="groupsOpen"
+                @click="groupsOpen = !groupsOpen">
+                <FolderOpen />
+                <span class="truncate">{{ t('side_panel.groups') }}</span>
+                <ChevronDown :class="{ 'rotate-180': groupsOpen }" />
+            </Button>
             <Select :model-value="sortValue" @update:modelValue="$emit('update:sortValue', $event)">
                 <SelectTrigger size="sm" class="min-w-[200px]">
                     <span class="flex items-center gap-2">
@@ -38,7 +48,7 @@
                 class="flex-1"
                 :placeholder="searchPlaceholder"
                 @update:modelValue="$emit('update:searchQuery', $event)"
-                @input="$emit('search')">
+                @input="handleSearch">
                 <template v-if="searchModeVisible" #trailing>
                     <ToggleGroup
                         type="single"
@@ -58,7 +68,9 @@
             </InputGroupSearch>
             <DropdownMenu :open="toolbarMenuOpen" @update:open="$emit('update:toolbarMenuOpen', $event)">
                 <DropdownMenuTrigger as-child>
-                    <Button class="rounded-full" size="icon-sm" variant="ghost"><Ellipsis /></Button>
+                    <Button class="rounded-full" size="icon-sm" variant="ghost" :ariaLabel="t('nav_tooltip.manage')">
+                        <Ellipsis />
+                    </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent class="p-2">
                     <li class="list-none px-4 pt-3 pb-2 min-w-[220px] cursor-default" @click.stop>
@@ -110,7 +122,7 @@
         DropdownMenuTrigger
     } from '@/components/ui/dropdown-menu';
     import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-    import { ArrowUpDown, Ellipsis } from 'lucide-vue-next';
+    import { ArrowUpDown, ChevronDown, Ellipsis, FolderOpen } from 'lucide-vue-next';
     import { Button } from '@/components/ui/button';
     import { InputGroupSearch } from '@/components/ui/input-group';
     import { Slider } from '@/components/ui/slider';
@@ -135,7 +147,9 @@
         cardSpacingSlider: { type: Object, default: () => ({ min: 0, max: 100, step: 1 }) }
     });
 
-    defineEmits([
+    const mobile = !!window.vrcxMobile;
+    const groupsOpen = defineModel('groupsOpen', { type: Boolean, default: false });
+    const emit = defineEmits([
         'update:sortValue',
         'update:searchQuery',
         'update:searchMode',
@@ -148,4 +162,9 @@
     ]);
 
     const { t } = useI18n();
+
+    function handleSearch() {
+        groupsOpen.value = false;
+        emit('search');
+    }
 </script>

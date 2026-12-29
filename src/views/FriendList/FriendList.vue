@@ -3,6 +3,7 @@
         <div class="flex-1 min-h-0 flex flex-col">
             <DataTableLayout
                 class="min-w-0 w-full"
+                :class="{ 'compact-friends': mobile && !showTable }"
                 :table="table"
                 :loading="friendsListLoading"
                 auto-height
@@ -12,7 +13,7 @@
                 :on-page-size-change="handlePageSizeChange"
                 :on-row-click="handleRowClick">
                 <template #toolbar>
-                    <div class="mb-2 flex items-center justify-between">
+                    <div class="friend-list-tools mb-2 flex items-center justify-between">
                         <div class="flex flex-none mr-2 items-center">
                             <TooltipWrapper side="bottom" :content="t('view.friend_list.favorites_only_tooltip')">
                                 <div>
@@ -66,8 +67,31 @@
                                 class="w-[250px]"
                                 @input="scheduleFriendsListSearchChange"
                                 @change="friendsListSearchChange" />
+                            <Button
+                                v-if="mobile"
+                                class="friend-list-options"
+                                variant="outline"
+                                size="icon"
+                                :aria-label="t('nav_tooltip.tools')"
+                                :aria-expanded="showTools || friendsListBulkUnfriendMode"
+                                aria-controls="friend-list-actions"
+                                @click="showTools = !showTools">
+                                <i class="ri-more-2-fill" />
+                            </Button>
                         </div>
-                        <div class="flex items-center">
+                        <div
+                            id="friend-list-actions"
+                            class="flex items-center"
+                            :data-open="showTools || friendsListBulkUnfriendMode">
+                            <Button
+                                v-if="mobile"
+                                class="friend-list-options"
+                                size="sm"
+                                :variant="showTable ? 'secondary' : 'outline'"
+                                :aria-pressed="showTable"
+                                @click="showTable = !showTable">
+                                <i class="ri-table-line" /> {{ t('view.my_avatars.table_view') }}
+                            </Button>
                             <div v-if="friendsListBulkUnfriendMode" class="inline-block mr-2">
                                 <Button variant="outline" size="sm" @click="showBulkUnfriendSelectionConfirm">
                                     {{ t('view.friend_list.bulk_unfriend_selection') }}
@@ -106,6 +130,29 @@
                                     t('view.friend_list.load')
                                 }}</Button>
                             </div>
+                        </div>
+                        <div v-if="mobile && !showTable" class="friend-list-sort">
+                            <span>{{ t('common.sort_by') }}</span>
+                            <Select
+                                :model-value="sorting[0]?.id"
+                                @update:modelValue="(id) => table.setSorting([{ id, desc: id === 'friendNumber' }])">
+                                <SelectTrigger size="sm" :aria-label="t('common.sort_by')">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem v-for="column in sortColumns" :key="column.id" :value="column.id">
+                                        {{ column.meta.label() }}
+                                    </SelectItem>
+                                </SelectContent>
+                            </Select>
+                            <Button
+                                variant="outline"
+                                size="icon"
+                                aria-label="Reverse sort order"
+                                :disabled="!sorting.length"
+                                @click="table.getColumn(sorting[0].id).toggleSorting(!sorting[0].desc)">
+                                <i :class="sorting[0]?.desc ? 'ri-sort-desc' : 'ri-sort-asc'" />
+                            </Button>
                         </div>
                     </div>
                 </template>
@@ -175,6 +222,9 @@
     import { database } from '../../services/database';
 
     const { t } = useI18n();
+    const mobile = Boolean(window.vrcxMobile);
+    const showTools = ref(false);
+    const showTable = ref(false);
 
     const emit = defineEmits(['lookup-user']);
 
@@ -227,6 +277,7 @@
             friendProfiles
         })
     );
+    const sortColumns = computed(() => friendsListColumns.value.filter((column) => column.enableSorting !== false));
 
     const { table, sorting, pagination } = useVrcxVueTable({
         persistKey: 'friendList',

@@ -1,6 +1,7 @@
 <template>
     <div class="x-container feed x-container--auto-height" ref="feedRef">
         <DataTableLayout
+            class="activity-log"
             :table="table"
             :loading="feedTable.loading"
             auto-height
@@ -37,7 +38,7 @@
                                             v-model="dateRange"
                                             :locale="locale"
                                             :max-value="todayDate"
-                                            :number-of-months="2"
+                                            :number-of-months="singleMonth ? 1 : 2"
                                             :week-starts-on="weekStartsOn" />
                                         <div class="flex justify-end gap-2 mt-3">
                                             <Button variant="outline" size="sm" @click="clearDateFilter">
@@ -160,6 +161,7 @@
     import { CalendarDays, Check as CheckIcon, Star, UserX } from 'lucide-vue-next';
     import { getLocalTimeZone, today } from '@internationalized/date';
     import { storeToRefs } from 'pinia';
+    import { useMediaQuery } from '@vueuse/core';
     import { useI18n } from 'vue-i18n';
 
     import dayjs from 'dayjs';
@@ -190,6 +192,7 @@
     const feedFilterTypes = ['GPS', 'Online', 'Offline', 'Status', 'Avatar', 'Bio'];
 
     const popoverOpen = ref(false);
+    const singleMonth = window.vrcxMobile && useMediaQuery('(max-width: 760px)');
     const todayDate = today(getLocalTimeZone());
     const dateRange = ref(undefined);
     const hasDateFilter = computed(() => !!(feedTable.value.dateFrom || feedTable.value.dateTo));

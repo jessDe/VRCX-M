@@ -2,6 +2,7 @@
     <div class="x-container">
         <div class="flex flex-col h-full min-h-0 pb-0">
             <FavoritesToolbar
+                v-model:groups-open="groupsOpen"
                 :sort-value="sortFavorites ? 'date' : 'name'"
                 v-model:search-query="avatarFavoriteSearch"
                 :search-placeholder="t('view.favorite.avatars.search')"
@@ -20,6 +21,7 @@
                 ref="splitterGroupRef"
                 direction="horizontal"
                 class="flex-1 min-h-0 favorites-splitter"
+                :class="{ 'show-favorite-groups': groupsOpen }"
                 @layout="handleLayout">
                 <ResizablePanel
                     ref="splitterPanelRef"
@@ -560,6 +562,7 @@
     const avatarFavoriteSearchResults = ref([]);
     const avatarEditMode = ref(false);
     const avatarToolbarMenuOpen = ref(false);
+    const groupsOpen = ref(false);
     const refreshingLocalFavorites = ref(false);
     const worker = ref(null);
     const refreshCancelToken = ref(null);
@@ -701,6 +704,7 @@
      * @param key
      */
     function handleGroupClick(type, key) {
+        groupsOpen.value = false;
         if (hasSearchInput.value) {
             avatarFavoriteSearch.value = '';
             doSearchAvatarFavorites('');

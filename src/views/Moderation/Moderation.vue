@@ -1,6 +1,6 @@
 <template>
     <div class="x-container x-container--auto-height" ref="moderationRef">
-        <div class="mb-4 flex items-center">
+        <div class="moderation-tools mb-4 flex items-center">
             <Select
                 multiple
                 :model-value="
@@ -62,6 +62,7 @@
         </div>
 
         <DataTableLayout
+            class="activity-log"
             :table="table"
             :loading="playerModerationTable.loading"
             auto-height

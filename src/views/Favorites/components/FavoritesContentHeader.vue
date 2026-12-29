@@ -1,5 +1,5 @@
 <template>
-    <div class="flex items-center justify-between gap-3 mb-3">
+    <div class="favorites-content-title flex items-center justify-between gap-3 mb-3">
         <div class="flex flex-col gap-0.5 text-base font-semibold pl-0.5 [&_small]:text-xs [&_small]:font-normal">
             <slot name="title" />
         </div>
