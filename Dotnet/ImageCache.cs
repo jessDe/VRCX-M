@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Http;
 using System.Threading.Tasks;
 using NLog;
+using VRCX.Sync;
 
 namespace VRCX;
 
@@ -54,6 +55,13 @@ internal static class ImageCache
         var uri = new Uri(url);
         if (!ImageHosts.Contains(uri.Host))
             throw new ArgumentException("Invalid image host", url);
+
+        if (AppApi.DockerOnly && DockerSession.IsVrchat(uri))
+        {
+            var session = AppApi.Docker ?? throw new InvalidOperationException("Docker is not connected.");
+            var image = await session.Image(url);
+            return new MemoryStream(image.Bytes, writable: false);
+        }
 
         var cookieString = string.Empty;
         if (WebApi.Instance != null &&

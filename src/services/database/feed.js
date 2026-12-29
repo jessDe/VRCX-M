@@ -1,5 +1,6 @@
 import { dbVars } from '../database';
 import { serverRecordsFeed } from '../feedRecorder.js';
+import { dockerAccount } from '../docker.js';
 
 import { parseBioLinks } from './userProfile.js';
 import sqliteService from '../sqlite.js';
@@ -120,6 +121,7 @@ const feed = {
     },
 
     async addOnlineOfflineToDatabase(entry, offlineSince = undefined) {
+        if (entry.type === 'Offline' && dockerAccount.value && dockerAccount.value === dbVars.userId) return;
         // Docker may have synced the transition during the client's Offline delay.
         // Check before both preview and fallback. An intervening Online is a new session.
         if (entry.type === 'Offline' && Number.isFinite(offlineSince)) {

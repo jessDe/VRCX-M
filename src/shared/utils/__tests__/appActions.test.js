@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { dockerAccount } from '../../../services/docker';
 
 const mocks = vi.hoisted(() => ({
     toast: {
@@ -106,6 +107,20 @@ describe('appActions utils', () => {
         await flushPromises();
         expect(mocks.externalLinkStore.showExternalLinkDialog).not.toHaveBeenCalled();
         expect(AppApi.OpenLink).not.toHaveBeenCalled();
+    });
+
+    test('Docker mode blocks external API downloads and permits user-facing VRChat links', () => {
+        dockerAccount.value = 'usr_docker';
+        try {
+            openExternalLink('https://vrchat.com/api/1/file/test');
+            openExternalLink('https://api.vrchat.cloud/api/1/file/test');
+            expect(mocks.toast.error).toHaveBeenCalledTimes(2);
+            expect(mocks.externalLinkStore.showExternalLinkDialog).not.toHaveBeenCalled();
+            openExternalLink('https://vrchat.com/home/user/usr_1');
+            expect(mocks.externalLinkStore.showExternalLinkDialog).toHaveBeenCalledOnce();
+        } finally {
+            dockerAccount.value = '';
+        }
     });
 
     test('openExternalLink shows the external link dialog', () => {

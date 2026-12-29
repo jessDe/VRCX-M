@@ -17,6 +17,10 @@ public partial class AppApi
     private static readonly object SyncLock = new();
     private static SyncServer? server;
     private static HubClient? hub;
+    internal static volatile DockerSession? Docker;
+    // Keep requests blocked when a selected server is unavailable or the user signs out.
+    internal static volatile bool DockerOnly;
+    private static string DockerMarker => Path.Combine(Program.AppDataDirectory, "server-active.txt");
 
     private static IEnumerable<IPAddress> LanAddresses() =>
         NetworkInterface.GetAllNetworkInterfaces()
@@ -61,7 +65,7 @@ public partial class AppApi
         lock (SyncLock)
         {
             var ip = IPAddress.Parse(address);
-            if (!LanAddresses().Contains(ip) || server != null || hub != null) throw new InvalidOperationException();
+            if (DockerOnly || !LanAddresses().Contains(ip) || server != null || hub != null) throw new InvalidOperationException();
             server = new SyncServer(ip, 47853, account, SQLite.Instance.SyncConnection);
         }
     }
@@ -74,11 +78,112 @@ public partial class AppApi
             server = null;
             hub?.Dispose();
             hub = null;
+            Docker?.Dispose();
+            Docker = null;
         }
     }
 
     private static string HubPath(string account) => Path.Combine(Program.AppDataDirectory,
         "server-" + DatabaseMerge.Prefix(account) + ".key");
+
+    // Restore before the renderer starts its login/config requests. Recognize the
+    // previous version's per-account pairing without requiring a new QR code.
+    public string RestoreDocker(string lastAccount, bool reconnect)
+    {
+        lock (SyncLock)
+        {
+            if (Docker != null) return Docker.Peer.Account;
+            var account = lastAccount;
+            if (File.Exists(DockerMarker))
+            {
+                DockerOnly = true;
+                try { account = File.ReadAllText(DockerMarker); }
+                catch { return "unavailable"; }
+                if (account.StartsWith("paused:", StringComparison.Ordinal))
+                {
+                    if (!reconnect) return account;
+                    account = account["paused:".Length..];
+                }
+            }
+            if (string.IsNullOrEmpty(account)) return DockerOnly ? "unavailable" : "";
+            try
+            {
+                var path = HubPath(account);
+                if (!File.Exists(path)) return DockerOnly ? "unavailable" : "";
+                DockerOnly = true;
+#if LINUX
+                var code = File.ReadAllText(path);
+#else
+                var code = Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(path), null,
+                    DataProtectionScope.CurrentUser));
+#endif
+                var selected = new DockerSession(code);
+                if (selected.Peer.Account != account) throw new InvalidDataException();
+                if (!File.Exists(DockerMarker)) File.WriteAllText(DockerMarker, account);
+                Docker = selected;
+                return account;
+            }
+            catch { return DockerOnly ? "unavailable" : ""; }
+        }
+    }
+
+    public void PauseDocker()
+    {
+        lock (SyncLock)
+        {
+            if (Docker != null) File.WriteAllText(DockerMarker, "paused:" + Docker.Peer.Account);
+            StopMobileSync();
+        }
+    }
+
+    public string SelectDocker(string code, string expectedAccount)
+    {
+        lock (SyncLock)
+        {
+            if (server != null || hub != null) return "";
+            try
+            {
+                var selected = new DockerSession(code.Trim());
+                var account = selected.Peer.Account;
+                if (expectedAccount.Length != 0 && expectedAccount != account) return "";
+                var path = HubPath(account);
+                var temp = path + "." + Guid.NewGuid().ToString("N");
+#if LINUX
+                using (var file = new FileStream(temp, new FileStreamOptions { Mode = FileMode.CreateNew,
+                    Access = FileAccess.Write, UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite }))
+                    file.Write(Encoding.UTF8.GetBytes(selected.Code));
+#else
+                File.WriteAllBytes(temp, ProtectedData.Protect(Encoding.UTF8.GetBytes(selected.Code), null, DataProtectionScope.CurrentUser));
+#endif
+                File.Move(temp, path, true);
+                File.WriteAllText(DockerMarker, account);
+                DockerOnly = true;
+                Docker?.Dispose();
+                Docker = selected;
+                return account;
+            }
+            catch { return ""; }
+        }
+    }
+
+#if LINUX
+    // Electron runs browser requests outside the CEF request handler.
+    public async System.Threading.Tasks.Task<string> DockerImage(string url)
+    {
+        if (!DockerOnly) return "";
+        try
+        {
+            if (Docker is { } session && Uri.TryCreate(url, UriKind.Absolute, out var uri) && DockerSession.IsVrchat(uri))
+            {
+                var image = await session.Image(url);
+                return $"data:{image.ContentType};base64,{Convert.ToBase64String(image.Bytes!)}";
+            }
+        }
+        catch { }
+        return "blocked";
+    }
+#endif
+    public string ReadDockerPipeline() => Docker?.ReadEvents() ?? "{\"connected\":false,\"messages\":[]}";
 
     public bool ConnectSyncHub(string code, string account)
     {
@@ -87,29 +192,10 @@ public partial class AppApi
             if (server != null || hub != null) return false;
             try
             {
-                var path = HubPath(account);
-                bool restore = string.IsNullOrEmpty(code);
-                if (restore && !File.Exists(path)) return false;
-#if LINUX
-                if (restore) code = File.ReadAllText(path);
-#else
-                if (restore) code = Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(path), null,
-                    DataProtectionScope.CurrentUser));
-#endif
-                var link = new HubClient(code, account, SQLite.Instance.SyncConnection);
-                if (!restore)
-                {
-#if LINUX
-                    var temp = path + "." + Guid.NewGuid().ToString("N");
-                    using (var file = new FileStream(temp, new FileStreamOptions { Mode = FileMode.CreateNew,
-                        Access = FileAccess.Write, UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite }))
-                        file.Write(Encoding.UTF8.GetBytes(code));
-                    File.Move(temp, path, true);
-#else
-                    File.WriteAllBytes(path, ProtectedData.Protect(Encoding.UTF8.GetBytes(code), null, DataProtectionScope.CurrentUser));
-#endif
-                }
-                hub = link;
+                if (code.Length > 0 && SelectDocker(code, account) != account) return false;
+                if (Docker == null || Docker.Peer.Account != account) return false;
+                File.WriteAllText(DockerMarker, account);
+                hub = new HubClient(Docker.Code, account, SQLite.Instance.SyncConnection);
                 hub.Start();
                 return true;
             }
@@ -121,9 +207,11 @@ public partial class AppApi
     {
         lock (SyncLock)
         {
-            File.Delete(HubPath(account));
-            hub?.Dispose();
-            hub = null;
+            if (Docker != null && Docker.Peer.Account != account) throw new InvalidOperationException();
+            if (account != "unavailable") File.Delete(HubPath(account));
+            File.Delete(DockerMarker);
+            StopMobileSync();
+            DockerOnly = false;
         }
     }
 

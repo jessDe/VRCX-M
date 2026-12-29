@@ -9,6 +9,8 @@ if (args is ["--docker", var port])
     return;
 }
 
+await TestDockerSession.Run();
+
 static void Check(bool success, string message)
 {
     if (!success) throw new Exception(message);

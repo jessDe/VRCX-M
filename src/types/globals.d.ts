@@ -189,6 +189,10 @@ declare global {
         VrcClosedGracefully(): Promise<boolean>;
         GetVRChatLaunchArguments(): Promise<string>;
         MobileSyncInfo(): Promise<string>;
+        ReadDockerPipeline(): Promise<string>;
+        RestoreDocker(lastAccount: string, reconnect: boolean): Promise<string>;
+        PauseDocker(): Promise<void>;
+        SelectDocker(code: string, expectedAccount: string): Promise<string>;
         ConnectSyncHub(code: string, account: string): Promise<boolean>;
         ForgetSyncHub(account: string): Promise<void>;
         SyncHubNow(): Promise<void>;

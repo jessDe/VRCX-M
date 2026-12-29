@@ -1,5 +1,6 @@
 // @ts-nocheck
 import InteropApi from '../ipc-electron/interopApi.js';
+import { restoreDocker } from '../services/docker';
 import configRepository from '../services/config.js';
 import vrcxJsonStorage from '../services/jsonStorage.js';
 
@@ -48,6 +49,7 @@ export async function initInteropApi(isVrOverlay = false) {
         await AppApi.StopMobileSync();
         await configRepository.init();
         await migrateLocalStorage();
+        await restoreDocker(await configRepository.getString('lastUserLoggedIn', ''));
         new vrcxJsonStorage(VRCXStorage);
 
         AppApi.SetUserAgent();

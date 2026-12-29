@@ -1,4 +1,4 @@
-import { reactive } from 'vue';
+import { reactive, watch } from 'vue';
 import { toast } from 'vue-sonner';
 
 import {
@@ -16,6 +16,7 @@ import { handleFriendAdd, handleFriendDelete } from '../coordinators/friendRelat
 import { parseLocation } from '../shared/utils';
 import { debounce } from '../shared/utils/common';
 import { AppDebug } from './appConfig';
+import { dockerAccount, dockerSocket } from './docker';
 import { groupRequest } from '../api';
 import { request } from './request';
 import { runUpdateFriendFlow } from '../coordinators/friendPresenceCoordinator';
@@ -25,6 +26,18 @@ import { watchState } from './watchState';
 let webSocket = null;
 let lastWebSocketMessage = '';
 let webSocketClosedGracefully = true;
+
+// Changing from a standalone login to a pairing must stop an existing direct
+// socket, even when the server cannot establish a pipeline immediately.
+watch(
+    dockerAccount,
+    (account) => {
+        if (!account) return;
+        closeWebSocket();
+        if (watchState.isLoggedIn) initWebsocket();
+    },
+    { flush: 'sync' }
+);
 
 const refreshOwnedItems = debounce(() => useUserStore().getAllProductPurchases(), 5000);
 
@@ -43,6 +56,7 @@ export function initWebsocket() {
     if (!watchState.isFriendsLoaded || webSocket !== null) {
         return;
     }
+    if (dockerAccount.value) return connectWebSocket('');
     return request('auth', {
         method: 'GET'
     })
@@ -70,7 +84,14 @@ function connectWebSocket(token) {
     if (webSocket !== null) {
         return;
     }
-    const socket = new WebSocket(`${AppDebug.websocketDomain}/?auth=${token}`);
+    const relay = dockerAccount.value ? dockerSocket() : null;
+    const socket = relay || new WebSocket(`${AppDebug.websocketDomain}/?auth=${token}`);
+    if (relay) {
+        relay.onoffline = () => {
+            wsState.connected = false;
+            webSocketClosedGracefully = false;
+        };
+    }
     socket.onopen = () => {
         wsState.connected = true;
         if (!webSocketClosedGracefully && watchState.isLoggedIn && watchState.isFriendsLoaded) {

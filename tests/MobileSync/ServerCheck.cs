@@ -15,6 +15,23 @@ internal static class ServerCheck
         using var proxy = peer.Domain == null ? null : new TestTunnel(port);
         peer = proxy == null ? peer with { Host = IPAddress.Loopback, Port = port } : proxy.Route(peer);
         if (proxy != null) await TestTunnel.CheckRoute(port);
+        // Feed the old code on a second private stdin line only when checking
+        // an upgraded, disposable server with no live VRChat credentials.
+        if (Environment.GetEnvironmentVariable("VRCX_TEST_UPGRADE") == "1")
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var old = Pairing.Parse(Console.ReadLine() ?? throw new InvalidDataException());
+            if (old.Account != peer.Account || !old.Pin.SequenceEqual(peer.Pin) || old.Token == peer.Token)
+                throw new Exception("Unexpected pairing identity after upgrade");
+            old = proxy == null ? old with { Host = IPAddress.Loopback, Port = port } : proxy.Route(old);
+            if ((await old.SyncAsync(Library.Empty, timeout.Token)).Data.Account != peer.Account ||
+                (await old.CallAsync("auth/user", ct: timeout.Token)).Status != 403)
+                throw new Exception("Prior token must only grant sync");
+            var calls = await Task.WhenAll(Enumerable.Range(0, 12).Select(_ => peer.CallAsync("auth/user", ct: timeout.Token)));
+            if (calls.Any(reply => reply.Status != 503 || reply.Bytes != null))
+                throw new Exception("Unsigned Docker should report unavailable across pooled API connections");
+            Console.WriteLine("Passed Docker upgrade, previous code restricted to sync and pooled requests without a session");
+        }
         var p = DatabaseMerge.Prefix(peer.Account);
         var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid()}.sqlite3");
         var name = Guid.NewGuid().ToString("N");

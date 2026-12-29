@@ -61,7 +61,8 @@ internal sealed class HubClient : IDisposable
             {
                 Status = "Merging with server";
                 await Sync(stop.Token);
-                Status = $"Server synced at {DateTime.Now:T}. Feed recorded by {(FeedOwner == null ? "this PC" : "Docker")}.";
+                Status = $"Server synced at {DateTime.Now:T}. " + (FeedOwner == null
+                    ? "Check VRChat tracking on Docker." : "Docker is recording the Feed.");
             }
             catch (Exception) when (!stop.IsCancellationRequested)
             {

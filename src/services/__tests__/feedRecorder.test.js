@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { serverRecordsFeed, setFeedRecorder } from '../feedRecorder';
+import { dockerAccount } from '../docker';
 import { feed } from '../database/feed';
 import sqliteService from '../sqlite';
 
@@ -7,9 +8,18 @@ vi.mock('../database', () => ({ dbVars: { userId: 'usr_self', userPrefix: 'usrse
 vi.mock('../sqlite', () => ({ default: { execute: vi.fn(), executeInsert: vi.fn().mockResolvedValue(42) } }));
 
 afterEach(() => {
+    dockerAccount.value = '';
     setFeedRecorder();
     vi.useRealTimers();
     vi.clearAllMocks();
+});
+
+test('a Docker connection suppresses delayed Offline previews and local inserts', async () => {
+    dockerAccount.value = 'usr_self';
+    const entry = { userId: 'usr_friend', type: 'Offline', created_at: new Date().toISOString() };
+    expect(await feed.addOnlineOfflineToDatabase(entry, Date.now() - 170000)).toBeUndefined();
+    expect(sqliteService.execute).not.toHaveBeenCalled();
+    expect(sqliteService.executeInsert).not.toHaveBeenCalled();
 });
 
 test('only the confirmed account delegates Feed recording and the role expires', () => {

@@ -1,6 +1,6 @@
 # Sync with VRCX Mobile
 
-When a paired Docker server confirms that live and profile tracking are running, it records the Feed. Clients show live previews and notifications, then refresh from the server at the next sync. Each client resumes recording after a failed sync, a report that tracking stopped, or roughly two and a half minutes without confirmation. During that interval an outage can leave a gap. Direct PC pairing and older servers keep client recording enabled. Game logs, memos, favorites and other sync data are unaffected.
+In Docker mode the PC uses the server's VRChat session for API requests, profile images and live events. Docker records Feed and friendship transitions. The PC displays notifications and refreshes saved events on database sync. If the server is offline the PC keeps the local history and retries the connection. VRChat activity may have gaps during downtime. No direct VRChat login or duplicate recording starts during an outage. Local game logs, favorites, tags and memos still sync.
 
 After the first database sync, matching Feed observations from the same user within two seconds are treated as one event. An intervening state change starts a new event. Existing history is left intact. Update all connected clients and the server to apply the rule on each device.
 
@@ -18,7 +18,20 @@ Run `build/Cef/VRCX.exe` with its dependencies and HTML directory in place.
 
 ## Docker server
 
-Follow [SERVER.md](https://github.com/jessDe/VRCX-M/blob/Server/SERVER.md) to start Docker on a LAN or behind Cloudflare Tunnel. Use the server's `code` command with your chosen Compose file. In **Settings → Integrations → Mobile sync → Docker server**, paste that private code and select **Connect and merge**. Choose **Show server QR** for the phone. Either client can work while the other is closed.
+Follow [SERVER.md](https://github.com/jessDe/VRCX-M/blob/Server/SERVER.md) to start Docker on a LAN or behind Cloudflare Tunnel. Enable tracking and sign the server into VRChat. From the Compose directory on the Docker host run the following in a private terminal.
+
+```sh
+docker compose exec server dotnet VRCX.Server.dll status
+docker compose exec server dotnet VRCX.Server.dll pair
+```
+
+On the desktop login screen choose **Connect to Docker server** and paste the full private code. If already signed in as the matching user, go to **Settings → Integrations → Mobile sync → Docker server** and select **Connect and merge**. Choose **Show server QR** for the phone. Anyone with the new code can use the server's supported VRChat actions and synced data. Keep it private.
+
+After upgrading a sync-only pairing, paste the fresh code on the Docker login screen and select **Connect to Docker**. This replaces the old link and keeps merged history. An old code alone cannot authorize VRChat access.
+
+Direct Unity package downloads and external VRChat API links are disabled in Docker mode. Normal website links still open in your browser. The VRChat game runs separately and makes its own connections.
+
+Signing out pauses Docker access on this PC across restarts. Select **Reconnect to Docker** to resume with the saved pairing. **Disconnect and forget** removes the saved link and returns to standalone login. The server keeps tracking independently.
 
 The Cloudflare code uses WSS on port 443 with a second, pinned TLS connection inside it. The PC needs no cloudflared installation. After changing the hostname or switching modes, replace the saved pairing on each client. The LAN code still requires a trusted local network.
 

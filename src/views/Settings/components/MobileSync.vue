@@ -9,7 +9,7 @@
             <div v-if="!code || hub" class="flex flex-col gap-2 rounded-md border p-3">
                 <strong>Docker server</strong>
                 <template v-if="!hub">
-                    <p class="text-sm">Paste your own server’s pairing code to merge both ways and reconnect on login.</p>
+                    <p class="text-sm">Use your server's VRChat session, API and Feed. Paste the private pairing code to merge and reconnect on startup.</p>
                     <div class="flex flex-wrap gap-2">
                         <input v-model.trim="serverCode" class="min-w-48 flex-1 rounded-md border bg-background p-2"
                             type="password" maxlength="512" placeholder="Server pairing code" autocomplete="off"
@@ -70,8 +70,8 @@
                 <div class="flex min-w-48 flex-1 flex-col gap-2 text-sm">
                     <p>
                         In VRCX Mobile choose Scan PC or server QR.
-                        {{ hub ? 'Approve sign-in on vrchat.com.' : 'Stay here to approve sign-in.' }}
-                        Keep this QR private. Anyone with it on this network can read and add records until you stop.
+                        {{ hub ? 'The phone will use your server’s VRChat session.' : 'Stay here to approve sign-in.' }}
+                        Keep this QR private. It grants access to your records and, for Docker, actions on your VRChat account.
                     </p>
                     <input
                         readonly
@@ -90,11 +90,13 @@
     import QRCode from 'qrcode';
     import { request } from '@/services/request';
     import { Button } from '@/components/ui/button';
-    import { useUserStore } from '@/stores';
+    import { useAuthStore, useUserStore } from '@/stores';
     import { refreshMobileMemos } from '@/coordinators/mobileSync';
+    import { dockerAccount, dockerPaused } from '@/services/docker';
     import SettingsGroup from './SettingsGroup.vue';
 
     const user = useUserStore();
+    const auth = useAuthStore();
     const addresses = ref([]);
     const address = ref('');
     const code = ref('');
@@ -135,6 +137,8 @@
             }
             serverCode.value = '';
             show.value = false;
+            dockerAccount.value = user.currentUser.id;
+            dockerPaused.value = false;
         } finally {
             busy.value = false;
             await refresh();
@@ -142,7 +146,11 @@
     }
 
     async function forgetHub() {
-        await AppApi.ForgetSyncHub(user.currentUser.id);
+        const account = user.currentUser.id;
+        await auth.handleLogoutEvent();
+        await AppApi.ForgetSyncHub(account);
+        dockerAccount.value = '';
+        dockerPaused.value = false;
         show.value = false;
         await refresh();
     }

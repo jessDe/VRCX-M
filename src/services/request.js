@@ -6,6 +6,7 @@ import { AppDebug, isApiLogSuppressed, logWebRequest } from './appConfig.js';
 import { i18n } from '../plugins/i18n';
 import { statusCodes } from '../shared/constants/api.js';
 import { watchState } from './watchState';
+import { dockerAccount } from './docker';
 
 import webApiService from './webapi.js';
 
@@ -22,11 +23,12 @@ const t = i18n.global.t;
 export function buildRequestInit(endpoint, options) {
     /** @type {import('@/types/vrcx').WebApiOptions} */
     const init = {
-        url: `${AppDebug.endpointDomain}/${endpoint}`,
+        url: `${dockerAccount.value ? AppDebug.endpointDomainVrchat : AppDebug.endpointDomain}/${endpoint}`,
         method: 'GET',
         ...options
     };
     const { params } = init;
+    if (dockerAccount.value) init.dockerVrchat = true;
     if (init.method === 'GET') {
         // transform body to url
         if (params === Object(params)) {
@@ -129,6 +131,13 @@ export function request(endpoint, options) {
                     logWebRequest(tag, endpoint, `(${parsed.status})`, parsed.data);
                 }
             }
+            if (dockerAccount.value && parsed.status === 403 && (endpoint === 'auth/user' || endpoint === 'config')) {
+                $throw(
+                    403,
+                    'This pairing cannot access the VRChat account. Use a fresh Docker pairing code.',
+                    endpoint
+                );
+            }
             if (parsed.status === 403 && endpoint === 'config') {
                 modalStore.alert({
                     description: t('api.error.message.vpn_in_use'),
@@ -219,9 +228,10 @@ export function request(endpoint, options) {
             $throw(status, data, endpoint);
         });
     if (init.method === 'GET') {
-        req.finally(() => {
+        const release = () => {
             pendingGetRequests.delete(init.url);
-        });
+        };
+        req.then(release, release);
         pendingGetRequests.set(init.url, {
             req,
             time: Date.now()

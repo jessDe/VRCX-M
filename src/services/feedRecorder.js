@@ -1,5 +1,7 @@
-// Only an authenticated sync may grant the server this role. Never persist it
-// as a user preference. The timestamp is calculated on this device.
+import { dockerAccount } from './docker';
+
+// Standalone sync can have a temporary lease. With Docker selected there is
+// only one recorder, including while reconnecting.
 let owner = '';
 let expires = 0;
 
@@ -9,5 +11,5 @@ export function setFeedRecorder(account = '', until = 0) {
 }
 
 export function serverRecordsFeed(account) {
-    return !!account && account === owner && Date.now() < expires;
+    return !!account && (account === dockerAccount.value || (account === owner && Date.now() < expires));
 }

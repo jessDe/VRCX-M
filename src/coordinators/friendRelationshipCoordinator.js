@@ -1,6 +1,7 @@
 import { i18n } from '../plugins/i18n';
 
 import { database } from '../services/database';
+import { dockerAccount } from '../services/docker';
 import { friendRequest, userRequest } from '../api';
 import { getNameColour } from '../shared/utils';
 import { handleFavoriteDelete } from './favoriteCoordinator';
@@ -139,8 +140,10 @@ export function addFriendship(id) {
                     displayName: ref.displayName,
                     friendNumber: ref.$friendNumber
                 };
-                friendLogTable.value.data.push(friendLogHistory);
-                database.addFriendLogHistory(friendLogHistory);
+                if (dockerAccount.value !== userStore.currentUser.id) {
+                    friendLogTable.value.data.push(friendLogHistory);
+                    database.addFriendLogHistory(friendLogHistory);
+                }
                 notificationStore.queueFriendLogNoty(friendLogHistory);
                 sharedFeedStore.addEntry(friendLogHistory);
                 const friendLogCurrent = {
@@ -364,8 +367,10 @@ export function runDeleteFriendshipFlow(id, { nowIso = () => new Date().toJSON()
                     userId: id,
                     displayName: ctx.displayName || id
                 };
-                friendLogTable.value.data.push(friendLogHistory);
-                database.addFriendLogHistory(friendLogHistory);
+                if (dockerAccount.value !== userStore.currentUser.id) {
+                    friendLogTable.value.data.push(friendLogHistory);
+                    database.addFriendLogHistory(friendLogHistory);
+                }
                 notificationStore.queueFriendLogNoty(friendLogHistory);
                 sharedFeedStore.addEntry(friendLogHistory);
                 friendLog.delete(id);

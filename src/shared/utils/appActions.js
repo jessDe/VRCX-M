@@ -3,6 +3,7 @@ import { toast } from 'vue-sonner';
 import { useExternalLinkStore, useSearchStore } from '../../stores';
 import { escapeTag } from './base/string';
 import { i18n } from '../../plugins/i18n';
+import { dockerAccount } from '../../services/docker';
 
 /**
  * @param {string} fileName
@@ -47,6 +48,18 @@ function copyToClipboard(text, message = 'Copied successfully!') {
  * @param {string} link
  */
 function openExternalLink(link) {
+    if (dockerAccount.value && URL.canParse(link)) {
+        const url = new URL(link);
+        const host = url.hostname.replace(/\.$/, '');
+        if (
+            host.endsWith('.vrchat.cloud') ||
+            ['api.vrchat.com', 'assets.vrchat.com', 'd348imysud55la.cloudfront.net'].includes(host) ||
+            (['vrchat.com', 'www.vrchat.com', 'status.vrchat.com'].includes(host) && /^\/api\//i.test(url.pathname))
+        ) {
+            toast.error('Direct VRChat API links and Unity package downloads are unavailable in Docker mode.');
+            return;
+        }
+    }
     const searchStore = useSearchStore();
     if (searchStore.directAccessParse(link)) {
         return;

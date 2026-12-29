@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Concurrent;
 using System.Data.Common;
 using System.IO;
 using System.Net;
@@ -8,6 +9,7 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -55,25 +57,8 @@ internal record Pairing(IPAddress? Host, int Port, byte[] Pin, string Token, str
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         timeout.CancelAfter(TimeSpan.FromSeconds(35));
         var ct = timeout.Token;
-        using var client = Domain == null ? new TcpClient() : null;
-        using var socket = Domain != null ? new ClientWebSocket() : null;
-        using var http = Domain != null ? new HttpMessageInvoker(CreateHandler()) : null;
-        Stream transport;
-        if (Domain != null)
-        {
-            var uri = new UriBuilder("wss", Domain, 443, Protocol.SocketPath).Uri;
-            await socket!.ConnectAsync(uri, http!, ct);
-            transport = WebSocketStream.Create(socket, WebSocketMessageType.Binary, ownsWebSocket: false);
-        }
-        else
-        {
-            await client!.ConnectAsync(Host!, Port, ct);
-            transport = client.GetStream();
-        }
-        // The proxy terminates WSS. Authenticate the paired server inside it before sending any secrets.
-        using var tls = new SslStream(transport, false, (_, cert, _, _) =>
-            cert != null && CryptographicOperations.FixedTimeEquals(Pin, cert.GetCertHash(HashAlgorithmName.SHA256)));
-        await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = Address }, ct);
+        using var link = await Connect(null, ct);
+        var tls = link.Stream;
         var request = new Request(Token, Account, library.Pending, userCode, db != null, desktop);
         await Protocol.Write(tls, JsonSerializer.SerializeToUtf8Bytes(request, SyncJson.Default.Request),
             Protocol.MaxRequest, ct);
@@ -90,5 +75,160 @@ internal record Pairing(IPAddress? Host, int Port, byte[] Pin, string Token, str
         if (data == null || data.Account != Account) throw new InvalidDataException("Unexpected sync account.");
         // A direct PC pairing or a library-only refresh cannot take over Feed recording.
         return library.Merge(data with { FeedTracking = IsServer && db != null && data.FeedTracking });
+    }
+
+    // Sync, API requests and events all use the same pinned, authenticated inner TLS transport.
+    private sealed class Link : IDisposable
+    {
+        internal TcpClient? Client;
+        internal ClientWebSocket? Socket;
+        internal HttpMessageInvoker? Http;
+        internal SslStream Stream = null!;
+        internal long LastUsed;
+        public void Dispose()
+        {
+            Stream?.Dispose();
+            Socket?.Dispose();
+            Http?.Dispose();
+            Client?.Dispose();
+        }
+    }
+
+    private async Task<Link> Connect(string? channel, CancellationToken ct)
+    {
+        if (channel != null && !IsServer) throw new InvalidOperationException("Pair a Docker server first.");
+        var link = new Link();
+        try
+        {
+            Stream transport;
+            if (Domain != null)
+            {
+                link.Socket = new ClientWebSocket();
+                link.Http = new HttpMessageInvoker(CreateHandler());
+                var uri = new UriBuilder("wss", Domain, 443, Protocol.SocketPath).Uri;
+                await link.Socket.ConnectAsync(uri, link.Http, ct).ConfigureAwait(false);
+                transport = WebSocketStream.Create(link.Socket, WebSocketMessageType.Binary, ownsWebSocket: false);
+            }
+            else
+            {
+                link.Client = new TcpClient { NoDelay = true };
+                await link.Client.ConnectAsync(Host!, Port, ct).ConfigureAwait(false);
+                transport = link.Client.GetStream();
+            }
+            var tls = link.Stream = new SslStream(transport, false, (_, cert, _, _) =>
+                cert != null && CryptographicOperations.FixedTimeEquals(Pin, cert.GetCertHash(HashAlgorithmName.SHA256)));
+            await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = Address }, ct).ConfigureAwait(false);
+            if (channel != null)
+            {
+                var request = new Request(Token, Account, [], Channel: channel);
+                await Protocol.Write(tls, JsonSerializer.SerializeToUtf8Bytes(request, SyncJson.Default.Request),
+                    Protocol.MaxRequest, ct).ConfigureAwait(false);
+                var hello = JsonSerializer.Deserialize(await Protocol.Read(tls, 1024, ct).ConfigureAwait(false),
+                    SyncJson.Default.Handshake);
+                if (hello?.Account == Account && hello.Peer == "sync-only")
+                    throw new UnauthorizedAccessException("Scan a fresh Docker QR to enable VRChat access.");
+                if (hello?.Account != Account || hello.Peer != channel)
+                    throw new InvalidDataException("Update the paired VRCX Docker server.");
+            }
+            return link;
+        }
+        catch { link.Dispose(); throw; }
+    }
+
+    // Reuse connections for bursts of thumbnails and friend lookups. The pool belongs
+    // to this exact pairing object and cannot cross an account or pairing change.
+    private sealed class Pool
+    {
+        internal readonly SemaphoreSlim Limit = new(4);
+        internal readonly ConcurrentStack<Link> Idle = new();
+    }
+    private static readonly ConditionalWeakTable<Pairing, Pool> Pools = new();
+
+    internal async Task<ApiReply> CallAsync(string path, string method = "GET", string? body = null,
+        CancellationToken ct = default, string? contentType = null)
+    {
+        if (!IsServer) throw new InvalidOperationException("Pair a Docker server first.");
+        var pool = Pools.GetValue(this, static _ => new Pool());
+        await pool.Limit.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var call = new ApiCall(path, method.ToUpperInvariant(), body, contentType);
+            var data = JsonSerializer.SerializeToUtf8Bytes(call, SyncJson.Default.ApiCall);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(45));
+            var token = timeout.Token;
+            Link? link = null;
+            while (pool.Idle.TryPop(out var cached))
+            {
+                if (Environment.TickCount64 - cached.LastUsed < 25000) { link = cached; break; }
+                cached.Dispose();
+            }
+            while (true)
+            {
+                var reused = link != null;
+                link ??= await Connect("api", token).ConfigureAwait(false);
+                try
+                {
+                    await Protocol.Write(link.Stream, data, Protocol.MaxCall, token).ConfigureAwait(false);
+                    var bytes = await Protocol.Read(link.Stream, Protocol.MaxReply, token).ConfigureAwait(false);
+                    var reply = JsonSerializer.Deserialize(bytes, SyncJson.Default.ApiReply);
+                    if (reply == null || reply.Status is < 100 or > 599 || reply.Body == null)
+                        throw new InvalidDataException("Invalid Docker response.");
+                    link.LastUsed = Environment.TickCount64;
+                    pool.Idle.Push(link);
+                    return reply.Bytes is { Length: 0 } ? reply with { Bytes = null } : reply;
+                }
+                catch (Exception ex) when (reused && call.Method == "GET" && !token.IsCancellationRequested &&
+                    ex is IOException or WebSocketException or ObjectDisposedException)
+                {
+                    // Idle connection lost. Never retry a write with an unknown outcome.
+                    link.Dispose();
+                    link = null;
+                }
+                catch { link.Dispose(); throw; }
+            }
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return new ApiReply(403, """{"error":{"message":"Scan a fresh Docker QR to enable VRChat access.","status_code":403}}""");
+        }
+        finally { pool.Limit.Release(); }
+    }
+
+    internal async Task ListenAsync(Action<bool> connected, Action<string> receive, CancellationToken ct)
+    {
+        if (!IsServer) throw new InvalidOperationException("Pair a Docker server first.");
+        bool? online = null;
+        void SetOnline(bool value)
+        {
+            if (online == value) return;
+            online = value;
+            connected(value);
+        }
+        var delay = 2;
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(20));
+                using var link = await Connect("events", timeout.Token).ConfigureAwait(false);
+                while (!ct.IsCancellationRequested)
+                {
+                    timeout.CancelAfter(TimeSpan.FromSeconds(45));
+                    var bytes = await Protocol.Read(link.Stream, Protocol.MaxEvent, timeout.Token).ConfigureAwait(false);
+                    var frame = JsonSerializer.Deserialize(bytes, SyncJson.Default.ApiReply)
+                        ?? throw new InvalidDataException("Invalid Docker event.");
+                    SetOnline(frame.Status == 200);
+                    if (frame.Status == 200 && frame.Body.Length > 0) receive(frame.Body);
+                    delay = 2;
+                }
+            }
+            catch (Exception) when (!ct.IsCancellationRequested) { }
+            catch (Exception) when (ct.IsCancellationRequested) { return; }
+            finally { SetOnline(false); }
+            await Task.Delay(TimeSpan.FromSeconds(delay), ct).ConfigureAwait(false);
+            delay = Math.Min(30, delay * 2);
+        }
     }
 }

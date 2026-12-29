@@ -82,26 +82,28 @@ internal sealed class DatabaseMerge
     private void InstallFeedGuards(string prefix)
     {
         using var tx = db.BeginTransaction();
-        void Guard(string suffix, string same)
+        void Guard(string table, string same, int seconds = 2, string? types = null)
         {
-            var name = prefix + "feed_" + suffix;
+            var name = prefix + table;
+            var incoming = types == null ? "" : $" AND NEW.type IN ({types})";
+            var neighbours = types == null ? "" : $" AND type IN ({types})";
             // Reuse the merge's timestamp index. Keep the range indexable even on
             // a large initial import and skip non-ISO legacy timestamps.
             Execute($"CREATE INDEX IF NOT EXISTS sync_{name}_idx ON {name}(created_at,user_id)", tx);
             Execute($"""
                 CREATE TRIGGER IF NOT EXISTS vrcx_{name}_dedup_v1
                 BEFORE INSERT ON {name}
-                WHEN NEW.user_id <> '' AND length(NEW.created_at)=24
+                WHEN NEW.user_id <> '' AND length(NEW.created_at)=24{incoming}
                  AND NEW.created_at=strftime('%Y-%m-%dT%H:%M:%fZ',NEW.created_at)
                  AND (
                     (SELECT {same} FROM {name}
-                     WHERE user_id=NEW.user_id AND created_at BETWEEN
-                        strftime('%Y-%m-%dT%H:%M:%fZ',NEW.created_at,'-2 seconds') AND NEW.created_at
+                     WHERE user_id=NEW.user_id{neighbours} AND created_at BETWEEN
+                        strftime('%Y-%m-%dT%H:%M:%fZ',NEW.created_at,'-{seconds} seconds') AND NEW.created_at
                      ORDER BY created_at DESC,id DESC LIMIT 1)
                     OR
                     (SELECT {same} FROM {name}
-                     WHERE user_id=NEW.user_id AND created_at BETWEEN
-                        NEW.created_at AND strftime('%Y-%m-%dT%H:%M:%fZ',NEW.created_at,'+2 seconds')
+                     WHERE user_id=NEW.user_id{neighbours} AND created_at BETWEEN
+                        NEW.created_at AND strftime('%Y-%m-%dT%H:%M:%fZ',NEW.created_at,'+{seconds} seconds')
                      ORDER BY created_at,id LIMIT 1)
                  )
                 BEGIN
@@ -109,11 +111,14 @@ internal sealed class DatabaseMerge
                 END;
                 """, tx);
         }
-        Guard("online_offline", "type=NEW.type AND (location IS NEW.location OR coalesce(location,'')='' OR coalesce(NEW.location,'')='')");
-        Guard("gps", "location=NEW.location");
-        Guard("status", "status=NEW.status AND coalesce(status_description,'')=coalesce(NEW.status_description,'')");
-        Guard("bio", "bio IS NEW.bio AND coalesce(bio_links,'[]')=coalesce(NEW.bio_links,'[]')");
-        Guard("avatar", "current_avatar_image_url=NEW.current_avatar_image_url");
+        Guard("feed_online_offline", "type=NEW.type AND (location IS NEW.location OR coalesce(location,'')='' OR coalesce(NEW.location,'')='')");
+        Guard("feed_gps", "location=NEW.location");
+        Guard("feed_status", "status=NEW.status AND coalesce(status_description,'')=coalesce(NEW.status_description,'')");
+        Guard("feed_bio", "bio IS NEW.bio AND coalesce(bio_links,'[]')=coalesce(NEW.bio_links,'[]')");
+        Guard("feed_avatar", "current_avatar_image_url=NEW.current_avatar_image_url");
+        // A client may only discover a new friendship on its next two-minute
+        // refresh. Ignore name and trust edits when finding a real reversal.
+        Guard("friend_log_history", "type=NEW.type", 180, "'Friend','Unfriend'");
         tx.Commit();
     }
 

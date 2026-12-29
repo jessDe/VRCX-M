@@ -1,6 +1,10 @@
+using System;
+using System.IO;
 using System.Security.Cryptography.X509Certificates;
+using System.Threading.Tasks;
 using CefSharp;
 using NLog;
+using VRCX.Sync;
 
 namespace VRCX
 {
@@ -35,7 +39,48 @@ namespace VRCX
         public IResourceRequestHandler GetResourceRequestHandler(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame,
             IRequest request, bool isNavigation, bool isDownload, string requestInitiator, ref bool disableDefaultHandling)
         {
+            if (AppApi.DockerOnly && Uri.TryCreate(request.Url, UriKind.Absolute, out var uri)
+                && DockerSession.IsVrchat(uri))
+            {
+                disableDefaultHandling = true;
+                return new DockerImages();
+            }
             return null;
+        }
+
+        private sealed class DockerImages : CefSharp.Handler.ResourceRequestHandler
+        {
+            protected override IResourceHandler GetResourceHandler(IWebBrowser browser, IBrowser native, IFrame frame, IRequest request)
+                => request.Method == "GET" && AppApi.Docker is { } session ? new DockerImage(session) : null;
+        }
+
+        private sealed class DockerImage(DockerSession session) : ResourceHandler
+        {
+            public override CefReturnValue ProcessRequestAsync(IRequest request, ICallback callback)
+            {
+                _ = Load(request.Url, callback);
+                return CefReturnValue.ContinueAsync;
+            }
+
+            private async Task Load(string url, ICallback callback)
+            {
+                using (callback)
+                {
+                    try
+                    {
+                        var image = await session.Image(url).ConfigureAwait(false);
+                        if (callback.IsDisposed) return;
+                        MimeType = image.ContentType;
+                        Stream = new MemoryStream(image.Bytes, writable: false);
+                        AutoDisposeStream = true;
+                        callback.Continue();
+                    }
+                    catch
+                    {
+                        if (!callback.IsDisposed) callback.Cancel();
+                    }
+                }
+            }
         }
 
         public bool GetAuthCredentials(IWebBrowser chromiumWebBrowser, IBrowser browser, string originUrl, bool isProxy, string host,

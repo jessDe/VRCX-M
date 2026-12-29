@@ -5,7 +5,10 @@ import { request } from '@/services/request';
 
 vi.mock('@/services/request', () => ({ request: vi.fn() }));
 vi.mock('qrcode', () => ({ default: { toDataURL: async () => 'data:image/png,' } }));
-vi.mock('@/stores', () => ({ useUserStore: () => ({ currentUser: { id: 'usr_1', displayName: 'Alex' } }) }));
+vi.mock('@/stores', () => ({
+    useUserStore: () => ({ currentUser: { id: 'usr_1', displayName: 'Alex' } }),
+    useAuthStore: () => ({ handleLogoutEvent: vi.fn() })
+}));
 vi.mock('@/coordinators/mobileSync', () => ({ refreshMobileMemos: vi.fn() }));
 vi.mock('@/components/ui/button', () => ({ Button: { template: '<button><slot /></button>' } }));
 vi.mock('../SettingsGroup.vue', () => ({ default: { template: '<section><slot /></section>' } }));

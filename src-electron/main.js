@@ -2,6 +2,7 @@ require('hazardous');
 const path = require('path');
 const {
     BrowserWindow,
+    session,
     ipcMain,
     app,
     clipboard,
@@ -827,6 +828,31 @@ function applyWindowState() {
 }
 
 app.whenReady().then(() => {
+    // Handle browser-loaded VRChat images with the same pinned Docker relay as
+    // the native API. Offline/unsupported requests must not fall through.
+    session.defaultSession.webRequest.onBeforeRequest(
+        {
+            urls: [
+                '*://*.vrchat.cloud/*',
+                '*://assets.vrchat.com/*',
+                '*://api.vrchat.com/*',
+                '*://status.vrchat.com/api/*',
+                '*://vrchat.com/api/*',
+                '*://www.vrchat.com/api/*',
+                '*://d348imysud55la.cloudfront.net/*'
+            ]
+        },
+        async ({ url }, respond) => {
+            try {
+                const image = await interopApi.getDotNetObject('AppApiElectron').DockerImage(url);
+                if (image === '') return respond({});
+                if (image.startsWith('data:image/')) return respond({ redirectURL: image });
+            } catch {
+                // A failed bridge cannot authorize a direct VRChat request.
+            }
+            respond({ cancel: true });
+        }
+    );
     createWindow();
     createTray();
     installVRCX();
