@@ -34,7 +34,7 @@ vi.mock('../../../components/ui/tooltip', () => ({
     TooltipWrapper: { template: '<div><slot /></div>' }
 }));
 vi.mock('../../../components/ui/input-group', () => ({
-    InputGroupField: { template: '<input />' }
+    InputGroupSearch: { props: ['modelValue', 'size'], template: '<input :value="modelValue" />' }
 }));
 vi.mock('@/components/ui/select', () => ({
     Select: {
