@@ -16,6 +16,6 @@
 
     const now = useNow({ scheduler: (cb) => useIntervalFn(cb, 15000) });
     const text = computed(() => {
-        return props.epoch ? timeToText(now.value.getTime() - props.epoch) : '-';
+        return props.epoch ? timeToText(Math.max(0, now.value.getTime() - props.epoch)) : '-';
     });
 </script>

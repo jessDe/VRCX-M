@@ -10,6 +10,8 @@ internal sealed partial class MainPage : ContentPage
     private CancellationTokenSource? login;
     private DockerReconnect? reconnect;
     private CancellationTokenSource? pipeline;
+    private InstanceSnapshot? instanceTimes;
+    private long instanceTimesReceived;
     private CancellationTokenSource? autoSync;
     private bool foreground = true;
     private bool visible = true;
@@ -392,6 +394,7 @@ internal sealed partial class MainPage : ContentPage
         login?.Cancel();
         active = null;
         connected = false;
+        instanceTimes = null;
         displayedSync = default;
         CloseSharedClient();
         autoSync?.Cancel();
@@ -457,7 +460,17 @@ internal sealed partial class MainPage : ContentPage
             }), ct, raw => Dispatcher.Dispatch(() =>
             {
                 if (!ct.IsCancellationRequested) Emit("pipeline", raw);
-            }));
+            }), snapshot =>
+            {
+                var received = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                Dispatcher.Dispatch(() =>
+                {
+                    if (ct.IsCancellationRequested || active != api || snapshot.Account != api.Server?.Account) return;
+                    instanceTimes = snapshot;
+                    instanceTimesReceived = received;
+                    SendInstanceTimes();
+                });
+            });
         }
         catch (OperationCanceledException) { }
     }

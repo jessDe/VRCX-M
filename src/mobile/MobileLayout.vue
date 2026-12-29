@@ -140,7 +140,7 @@
 </template>
 
 <script setup>
-    import { computed, onMounted, ref, watch } from 'vue';
+    import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
     import { useEventListener } from '@vueuse/core';
     import { useI18n } from 'vue-i18n';
     import { useRouter, useRoute } from 'vue-router';
@@ -152,6 +152,7 @@
     import { useDashboardStore } from '@/stores/dashboard';
     import { refreshMergedData } from '@/coordinators/refreshMergedData';
     import { setFeedRecorder } from '@/services/feedRecorder';
+    import { clearInstanceTimers, setInstanceTimers } from '@/services/instanceTimers';
     import { showUserDialog } from '@/coordinators/userCoordinator';
     import { wsState } from '@/services/websocket';
     import Sidebar from '@/views/Sidebar/Sidebar.vue';
@@ -243,6 +244,10 @@
     });
     useEventListener(window, 'vrcx:merged', refreshMergedData);
     useEventListener(window, 'vrcx:feedOwner', ({ detail }) => setFeedRecorder(detail?.account, detail?.until));
+    useEventListener(window, 'vrcx:instanceTimes', ({ detail }) =>
+        setInstanceTimers(detail?.snapshot, window.vrcxMobile?.serverAccount, detail?.receivedAt)
+    );
+    onUnmounted(clearInstanceTimers);
     useEventListener(window, 'vrcx:back', () => {
         if (document.querySelector('[role=dialog], [role=menu], [role=alertdialog]')) {
             document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

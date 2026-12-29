@@ -1,4 +1,5 @@
 import { sortStatus } from './friend';
+import { instanceEpoch } from '../../services/instanceTimers';
 
 /**
  * @param {object} a
@@ -242,7 +243,7 @@ function compareByTimeInInstance(a, b) {
     }
 
     // sort by time in instance (newer first)
-    return b.ref.$location_at - a.ref.$location_at;
+    return instanceEpoch(b.ref) - instanceEpoch(a.ref);
 }
 
 /**
@@ -262,10 +263,10 @@ function compareByLocationAt(a, b) {
     if (b.location === 'traveling') {
         return -1;
     }
-    if (a.$location_at < b.$location_at) {
+    if (instanceEpoch(a) < instanceEpoch(b)) {
         return -1;
     }
-    if (a.$location_at > b.$location_at) {
+    if (instanceEpoch(a) > instanceEpoch(b)) {
         return 1;
     }
     return 0;

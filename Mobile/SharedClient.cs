@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using VRCX.Mobile.VRChat;
+using VRCX.Sync;
 
 namespace VRCX.Mobile;
 
@@ -124,6 +125,18 @@ internal sealed partial class MainPage
         await SelectTab(0);
     }
 
+    // The first timer frame can precede WebView startup. Replay it on mount
+    // with its original receipt time, including on a UI-only retry.
+    private void SendInstanceTimes()
+    {
+        if (!mounted || instanceTimes == null || instanceTimes.Account != active?.Server?.Account) return;
+        Emit("instanceTimes", new JsonObject
+        {
+            ["snapshot"] = System.Text.Json.JsonSerializer.SerializeToNode(instanceTimes, SyncJson.Default.InstanceSnapshot),
+            ["receivedAt"] = instanceTimesReceived
+        });
+    }
+
     private void Emit(string name, JsonNode? value)
     {
         if (mounted) renderer?.SendRawMessage(new JsonObject { ["event"] = name, ["value"] = value }.ToJsonString());
@@ -188,6 +201,7 @@ internal sealed partial class MainPage
                     EndStartup();
                     StartAutoSync();
                     Emit("connection", connected);
+                    SendInstanceTimes();
                     Emit("sync", tabs[4].Text?[2..]);
                     break;
                 case "me": reply["value"] = api.Me.DeepClone(); break;

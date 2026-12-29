@@ -60,6 +60,9 @@ internal static class TestDocker
             await Expect("GET", "auth/user", new(200, Fixture.Account));
             using var syncOnly = await Connect("api", "sync-only");
             using var events = await Connect("events");
+            InstanceTime[] people = [new("usr_alex", "wrld_a:123", 1000)];
+            await Reply(events, new(200, "", Timers: new("usr_other", 2000, people)));
+            await Reply(events, new(200, "", Timers: new(peer.Account, 2000, people)));
             await Reply(events, new(200, """{"type":"friend-online","content":{"userId":"usr_alex"}}"""));
         }
 
@@ -102,14 +105,19 @@ internal static class TestDocker
         catch (PairingAccessException ex) when (ex.Message.Contains("fresh Docker QR")) { }
         using var stream = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var received = false;
+        var clocks = new List<InstanceSnapshot>();
         try
         {
             await Pipeline.Listen(api, ev => { received = ev.UserId == "usr_alex"; stream.Cancel(); },
-                _ => { }, stream.Token);
+                _ => { }, stream.Token, timers: clocks.Add);
         }
         catch (OperationCanceledException) when (received) { }
         await serve;
         if (!received) throw new Exception("Missing Docker event");
+        if (clocks.Count != 1 || clocks[0].Account != peer.Account || clocks[0].Now != 2000 ||
+            clocks[0].People.Single() != new InstanceTime("usr_alex", "wrld_a:123", 1000))
+            throw new Exception("Missing or cross-account instance clock");
+        Console.WriteLine("Passed Docker instance times, account isolation and separate pipeline events");
         listener.Stop();
         try { await api.RefreshMe(ct); throw new Exception("Direct fallback after Docker disconnect"); }
         catch (ApiError ex) when (ex.Status == 503) { }

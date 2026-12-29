@@ -1,5 +1,6 @@
 using System.Net.WebSockets;
 using System.Text.Json.Nodes;
+using VRCX.Sync;
 
 namespace VRCX.Mobile.VRChat;
 
@@ -37,7 +38,7 @@ internal static class Pipeline
 {
     // One foreground connection. Events are never written to logs or the sync database.
     internal static async Task Listen(Api api, Action<FeedEvent> receive, Action<bool> connected, CancellationToken ct,
-        Action<string>? forward = null)
+        Action<string>? forward = null, Action<InstanceSnapshot>? timers = null)
     {
         if (api.Server is { } server)
         {
@@ -49,7 +50,7 @@ internal static class Pipeline
                     if (FeedEvent.Parse(System.Text.Encoding.UTF8.GetBytes(raw)) is { } item) receive(item);
                 }
                 catch (System.Text.Json.JsonException) { }
-            }, ct);
+            }, ct, timers);
             return;
         }
         var delay = 5;

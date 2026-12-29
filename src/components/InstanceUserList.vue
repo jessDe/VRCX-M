@@ -29,7 +29,7 @@
                     <Timer :epoch="user.$travelingToTime" />
                 </span>
                 <span v-else class="block truncate text-xs">
-                    <Timer :epoch="user.$location_at" />
+                    <Timer :epoch="instanceEpoch(user)" />
                 </span>
             </div>
         </div>
@@ -44,6 +44,7 @@
     import { useI18n } from 'vue-i18n';
 
     import { useUserDisplay } from '../composables/useUserDisplay';
+    import { instanceEpoch } from '../services/instanceTimers';
     import { showUserDialog } from '../coordinators/userCoordinator';
 
     defineProps({
