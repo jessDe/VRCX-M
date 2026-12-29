@@ -59,7 +59,7 @@ internal record Pairing(IPAddress? Host, int Port, byte[] Pin, string Token, str
         var ct = timeout.Token;
         using var link = await Connect(null, ct);
         var tls = link.Stream;
-        var request = new Request(Token, Account, library.Pending, userCode, db != null, desktop);
+        var request = new Request(Token, Account, library.Pending, userCode, db != null, desktop, Revisions: db != null);
         await Protocol.Write(tls, JsonSerializer.SerializeToUtf8Bytes(request, SyncJson.Default.Request),
             Protocol.MaxRequest, ct);
         if (userCode != null || db != null)
@@ -68,7 +68,7 @@ internal record Pairing(IPAddress? Host, int Port, byte[] Pin, string Token, str
             if (hello?.Account != Account) throw new InvalidDataException("Unexpected sync account.");
             if (userCode != null) return library;
             if (!Guid.TryParseExact(hello.Peer, "N", out _)) throw new InvalidDataException("Invalid PC identity.");
-            await new DatabaseMerge(db!, Account, desktop).Client(tls, hello.Peer!, timeout);
+            await new DatabaseMerge(db!, Account, desktop, hello.Revisions).Client(tls, hello.Peer!, timeout);
         }
         var bytes = await Protocol.Read(tls, Protocol.MaxResponse, ct);
         var data = JsonSerializer.Deserialize(bytes, SyncJson.Default.Snapshot);

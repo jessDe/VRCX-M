@@ -109,9 +109,9 @@ internal sealed class SyncServer : IDisposable
                     {
                         Status = "Merging phone and PC history";
                         using var db = database.Open();
-                        var merge = new DatabaseMerge(db, account);
+                        var merge = new DatabaseMerge(db, account, revisions: request.Revisions);
                         await Protocol.Write(tls, JsonSerializer.SerializeToUtf8Bytes(
-                            new Handshake(account, merge.Identity()), SyncJson.Default.Handshake), 1024, ct);
+                            new Handshake(account, merge.Identity(), request.Revisions), SyncJson.Default.Handshake), 1024, ct);
                         await merge.Server(tls, timeout);
                         if (merge.Changes > 0) Changed["@history"] = true;
                         timeout.CancelAfter(TimeSpan.FromSeconds(25));
