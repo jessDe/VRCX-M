@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using VRCX.Sync;
 
 namespace VRCX.Mobile.VRChat;
 
@@ -48,7 +49,8 @@ internal sealed record DeviceCode(string Secret, string Code, DateTimeOffset Exp
 internal sealed class Api : IDisposable
 {
     private static readonly Uri Root = new("https://api.vrchat.cloud/api/1/");
-    internal const string Agent = "VRCX-Mobile/1.3.5 (https://github.com/jessDe/VRCX-M)";
+    internal const string Agent = "VRCX-Mobile/1.4.0 (https://github.com/jessDe/VRCX-M)";
+    internal Pairing? Server { get; }
     private readonly HttpClient http;
     private readonly CookieContainer cookies;
     private string? approvedAccount;
@@ -67,6 +69,54 @@ internal sealed class Api : IDisposable
     };
 
     internal Api() : this(CreateTransport()) { }
+    internal Api(Pairing server) : this(new DockerTransport(server), new CookieContainer())
+    {
+        if (!server.IsServer) throw new InvalidDataException("A Docker pairing is required.");
+        Server = server;
+    }
+
+    // Docker owns the VRChat session. This client has no direct transport to
+    // fall back to, even if a request times out or the server goes offline.
+    private sealed class DockerTransport(Pairing server) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var body = request.Content == null ? null : await request.Content.ReadAsStringAsync(ct);
+            try
+            {
+                var result = await server.CallAsync(request.RequestUri!.AbsoluteUri, request.Method.Method, body, ct,
+                    request.Content?.Headers.ContentType?.ToString());
+                var response = new HttpResponseMessage((HttpStatusCode)result.Status)
+                {
+                    Content = result.Bytes is { Length: > 0 } bytes
+                        ? new ByteArrayContent(bytes)
+                        : new StringContent(result.Body, Encoding.UTF8, "application/json")
+                };
+                if (result.Bytes is { Length: > 0 } && MediaTypeHeaderValue.TryParse(result.ContentType, out var type))
+                    response.Content.Headers.ContentType = type;
+                return response;
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                throw new ApiError(503, "Unable to reach the paired Docker server. Check its address and update the server.");
+            }
+        }
+    }
+
+    internal static bool IsImageUrl(Uri uri) => uri.Scheme == "https" && uri.IsDefaultPort && uri.UserInfo == "" &&
+        uri.Host is "api.vrchat.cloud" or "files.vrchat.cloud" or "assets.vrchat.com" or "d348imysud55la.cloudfront.net";
+
+    internal async Task<(byte[] Data, string Mime)> ServerImage(Uri uri, CancellationToken ct)
+    {
+        if (Server == null || !IsImageUrl(uri)) throw new InvalidDataException("Unsupported image address.");
+        using var response = await http.GetAsync(uri, ct);
+        response.EnsureSuccessStatusCode();
+        var type = response.Content.Headers.ContentType?.MediaType;
+        if (type is not ("image/png" or "image/jpeg" or "image/webp" or "image/gif" or "image/avif"))
+            throw new HttpRequestException("Unsupported image format.");
+        return (await response.Content.ReadAsByteArrayAsync(ct), type);
+    }
+
     internal Api(SocketsHttpHandler handler) : this(handler, handler.CookieContainer) { }
 
     internal Api(HttpMessageHandler transport, CookieContainer cookieJar)
@@ -110,6 +160,9 @@ internal sealed class Api : IDisposable
                 DateTimeOffset.UtcNow.Add(response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(1));
             throw new ApiError(status, status switch
             {
+                401 or 503 when Server != null => "Docker is not signed in to VRChat. Check the server's tracking login.",
+                403 when Server != null && method == "GET" && path == "auth/user" =>
+                    "This pairing cannot access the VRChat account. Scan a fresh Docker QR.",
                 401 => "Your VRChat session has expired. Sign in again.",
                 403 => "You don’t have permission for this action.",
                 404 => "This item is no longer available.",
@@ -125,6 +178,7 @@ internal sealed class Api : IDisposable
 
     internal async Task<DeviceCode> StartLogin(CancellationToken ct)
     {
+        if (Server != null) throw new InvalidOperationException();
         await Send("config", ct: ct);
         var device = await Send("auth/device/code", "POST", ct: ct);
         var code = Id(device.Text("userCode"));
@@ -160,6 +214,7 @@ internal sealed class Api : IDisposable
 
     internal async Task Restore(string token, CancellationToken ct)
     {
+        if (Server != null) throw new InvalidOperationException();
         cookies.Add(Root, new Cookie("auth", token, "/") { Secure = true });
         await RefreshMe(ct);
     }
@@ -171,7 +226,9 @@ internal sealed class Api : IDisposable
     {
         if (user.Text("id").Length == 0)
             throw new ApiError(401, "VRChat did not return a signed-in profile. Please sign in again.");
-        if (Session.Length == 0)
+        if (Server != null && user.Text("id") != Server.Account)
+            throw new ApiError(401, "The Docker profile does not match the paired account.");
+        if (Server == null && Session.Length == 0)
             throw new ApiError(401, "VRChat cleared the session during account verification. Please sign in again.");
         Me = user;
     }

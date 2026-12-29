@@ -10,36 +10,45 @@ import { appStorage } from '../platform';
 import { getLocalizedStrings } from '@/localization';
 
 test('desktop requests preserve optional SQL fields and match out-of-order replies', async () => {
-    const send = vi.fn();
+    const send = vi.fn((raw) => {
+        if (raw === 'ready') return;
+        const { method, id } = JSON.parse(raw);
+        if (method === 'serverAccount') reply(id, null);
+    });
     window.HybridWebView = { SendRawMessage: send };
-    await import('../boot');
-    expect(send).toHaveBeenCalledWith('ready');
-    await window.startVrcx('test');
-    const invoke = window.interopApi.callDotNetMethod;
-    const insert = invoke('SQLite', 'ExecuteNonQuery', ['INSERT', { '@image_url': undefined, '@seen': 0 }]);
-    const select = invoke('SQLite', 'Execute', ['SELECT', null]);
-    const [first, second] = send.mock.calls.slice(1).map(([text]) => JSON.parse(text));
-    expect(first.args[1]).toEqual({ '@image_url': null, '@seen': 0 });
     const reply = (id, value) =>
         window.dispatchEvent(
             new CustomEvent('HybridWebViewMessageReceived', {
                 detail: { message: JSON.stringify({ id, value }) }
             })
         );
+    await import('../boot');
+    expect(send).toHaveBeenCalledWith('ready');
+    await window.startVrcx('test');
+    const invoke = window.interopApi.callDotNetMethod;
+    const insert = invoke('SQLite', 'ExecuteNonQuery', ['INSERT', { '@image_url': undefined, '@seen': 0 }]);
+    const select = invoke('SQLite', 'Execute', ['SELECT', null]);
+    const [first, second] = send.mock.calls.slice(2).map(([text]) => JSON.parse(text));
+    expect(first.args[1]).toEqual({ '@image_url': null, '@seen': 0 });
     reply(second.id, [[42]]);
     reply(first.id, 1);
     expect(await select).toEqual([[42]]);
     expect(await insert).toBe(1);
     expect(await invoke('WebApi', 'GetCookies', [])).toBe('');
-    expect(send).toHaveBeenCalledTimes(3);
+    expect(send).toHaveBeenCalledTimes(4);
     const en = await getLocalizedStrings('en');
     expect(en.language).toBeTruthy();
     expect(await getLocalizedStrings('unavailable')).toEqual(en);
 });
 
 test('iOS preferences use the local database without browser storage', async () => {
-    const call = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce(1)
-        .mockResolvedValueOnce([['dark']]).mockResolvedValueOnce([['theme', 'dark']]).mockResolvedValueOnce(1);
+    const call = vi
+        .fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce(1)
+        .mockResolvedValueOnce([['dark']])
+        .mockResolvedValueOnce([['theme', 'dark']])
+        .mockResolvedValueOnce(1);
     const storage = appStorage(call);
     expect(await storage.Get('theme')).toBe('');
     await storage.Set('theme', 'dark');

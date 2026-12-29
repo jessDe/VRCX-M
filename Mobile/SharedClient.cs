@@ -191,6 +191,14 @@ internal sealed partial class MainPage
                     Emit("sync", tabs[4].Text?[2..]);
                     break;
                 case "me": reply["value"] = api.Me.DeepClone(); break;
+                case "serverAccount": reply["value"] = api.Server?.Account; break;
+                case "serverImage":
+                {
+                    var uri = new Uri(args[0]!.ToString(), UriKind.Absolute);
+                    var bytes = await api.ServerImage(uri, ct);
+                    reply["value"] = $"data:{bytes.Mime};base64,{Convert.ToBase64String(bytes.Data)}";
+                    break;
+                }
                 case "importLog" or "watchLogs":
                     await SelectLog(method == "watchLogs", db, ct);
                     break;
@@ -245,7 +253,9 @@ internal sealed partial class MainPage
                     break;
                 case "open":
                     if (Uri.TryCreate(args[0]?.ToString(), UriKind.Absolute, out var link) &&
-                        link.Scheme == "https" && link.UserInfo == "")
+                        link.Scheme == "https" && link.UserInfo == "" &&
+                        !(api.Server != null && (Api.IsImageUrl(link) || link.Host is "api.vrchat.com" or "vrchat.com" &&
+                            link.AbsolutePath.StartsWith("/api/", StringComparison.OrdinalIgnoreCase))))
                         await Browser.Default.OpenAsync(link, BrowserLaunchMode.External);
                     break;
                 case "clipboard": reply["value"] = await Clipboard.Default.GetTextAsync(); break;

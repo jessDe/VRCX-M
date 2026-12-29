@@ -13,9 +13,11 @@ internal sealed partial class MainPage : ContentPage
     private bool foreground = true;
     private bool started;
     private DateTimeOffset displayedSync;
+    private bool dockerPaired;
 
     internal MainPage()
     {
+        list.ItemTemplate = new DataTemplate(CreateRow);
         NavigationPage.SetHasNavigationBar(this, false);
         BackgroundColor = Theme.Base;
         SafeAreaEdges = SafeAreaEdges.All;
@@ -95,21 +97,35 @@ internal sealed partial class MainPage : ContentPage
     private async Task Restore()
     {
         var cts = login = new();
-        var api = new Api();
+        Api? api = null;
         try
         {
-            var token = await SecureStorage.Default.GetAsync(SessionKey);
-            if (string.IsNullOrEmpty(token)) { Welcome(); return; }
-            await api.Restore(token, cts.Token);
+            var saved = await PhoneStore.Load();
+            dockerPaired = saved.Server != null;
+            if (saved.Server is { } server)
+            {
+                SecureStorage.Default.Remove(SessionKey);
+                PhoneStore.CheckAccount(saved, server.Account);
+                if (!saved.MergeEnabled) { Welcome(); return; }
+                api = new Api(server);
+                await api.RefreshMe(cts.Token);
+            }
+            else
+            {
+                var token = await SecureStorage.Default.GetAsync(SessionKey);
+                if (string.IsNullOrEmpty(token)) { Welcome(); return; }
+                api = new Api();
+                await api.Restore(token, cts.Token);
+            }
             await Enter(api, cts.Token);
         }
         catch (Exception ex) when (!cts.IsCancellationRequested)
         {
             if (ex is ApiError { Status: 401 }) SecureStorage.Default.Remove(SessionKey);
-            Welcome(Explain(ex), ex is not ApiError { Status: 401 });
+            Welcome(Explain(ex), !dockerPaired && ex is not ApiError { Status: 401 });
         }
         catch (OperationCanceledException) { }
-        finally { if (active != api) api.Dispose(); }
+        finally { if (active != api) api?.Dispose(); }
     }
 
     private void Welcome(string feedback = "", bool retry = false)
@@ -126,7 +142,7 @@ internal sealed partial class MainPage : ContentPage
         title.HorizontalTextAlignment = TextAlignment.Center;
         body.Add(title);
         var scan = Theme.Action("Scan PC or server QR", true);
-        var device = Theme.Action("Sign in with VRChat");
+        var device = Theme.Action(dockerPaired ? "Connect to saved Docker server" : "Sign in with VRChat");
         var library = Theme.Action("Open PC library");
         var message = Theme.Text(feedback, 14, Theme.Amber);
         if (retry)
@@ -148,14 +164,16 @@ internal sealed partial class MainPage : ContentPage
                 if (!pc.SupportsMerge) throw new InvalidDataException("Update VRCX on the PC to use QR login.");
                 PhoneStore.CheckAccount(await PhoneStore.Load(), pc.Account);
                 if (!await PairingScanner.Confirm(this, pc, true)) return;
-                message.Text = "Contacting VRChat…";
+                message.Text = pc.IsServer ? "Connecting to Docker…" : "Contacting VRChat…";
                 await SignIn(code);
             }
             catch (Exception ex) { message.Text = Explain(ex); }
             finally { body.IsEnabled = true; }
         };
         body.Add(device);
-        body.Add(Theme.Text("Approve this device on vrchat.com in your browser. Your password stays with VRChat.", 14, Theme.Muted));
+        body.Add(Theme.Text(dockerPaired
+            ? "Docker handles VRChat requests. If it is offline you can still browse the saved library."
+            : "Approve this device on vrchat.com in your browser. Your password stays with VRChat.", 14, Theme.Muted));
         body.Add(message);
         body.Add(Theme.Text("Database sync", 16, Theme.Ink, true));
         body.Add(library);
@@ -165,7 +183,7 @@ internal sealed partial class MainPage : ContentPage
         {
             device.IsEnabled = library.IsEnabled = false;
             body.IsEnabled = false;
-            message.Text = "Requesting a device code…";
+            message.Text = dockerPaired ? "Connecting to Docker…" : "Requesting a device code…";
             await SignIn();
         };
         Content = new ScrollView { Content = body };
@@ -175,11 +193,26 @@ internal sealed partial class MainPage : ContentPage
     {
         var cts = login = new();
         var ct = cts.Token;
-        var api = new Api();
+        Api? api = null;
         try
         {
-            var device = await api.StartLogin(ct);
+            var saved = await PhoneStore.Load();
+            if (pcCode == null && saved.Server != null) pcCode = saved.Code;
             var pc = pcCode == null ? null : Pairing.Parse(pcCode);
+            if (pc is { IsServer: true })
+            {
+                PhoneStore.CheckAccount(saved, pc.Account);
+                api = new Api(pc);
+                await api.RefreshMe(ct);
+                await PhoneStore.Remember(pcCode!, api.UserId, ct);
+                dockerPaired = true;
+                await Enter(api, ct);
+                return;
+            }
+            if (saved.Server != null)
+                throw new InvalidDataException("Forget the Docker pairing in the library before switching to direct sign-in.");
+            api = new Api();
+            var device = await api.StartLogin(ct);
             if (pc is { IsServer: false })
             {
                 try { await pc.RequestLogin(device.Code, ct); }
@@ -235,13 +268,17 @@ internal sealed partial class MainPage : ContentPage
             Welcome("The code expired. Start a new sign-in.");
         }
         catch (Exception ex) { if (!ct.IsCancellationRequested) Welcome(Explain(ex)); }
-        finally { if (active != api) api.Dispose(); }
+        finally { if (active != api) api?.Dispose(); }
     }
 
     private async Task Enter(Api api, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        try { await SecureStorage.Default.SetAsync(SessionKey, api.Session); }
+        try
+        {
+            if (api.Server == null) await SecureStorage.Default.SetAsync(SessionKey, api.Session);
+            else SecureStorage.Default.Remove(SessionKey);
+        }
         catch
         {
             await DisplayAlertAsync("Temporary sign-in", "Secure storage is unavailable. You’ll need to sign in again next time.", "OK");
@@ -260,7 +297,28 @@ internal sealed partial class MainPage : ContentPage
     {
         if (active is not { } api) return;
         if (!expired && !await DisplayAlertAsync("Sign out?", "Your PC library and unsent local memos stay on this phone.", "Sign out", "Cancel")) return;
+        StopSession();
+        await Navigation.PopToRootAsync(false);
+        var message = expired ? "Session expired. Please sign in again." : "";
+        if (api.Server != null)
+        {
+            if (expired) message = "Docker needs a valid VRChat session. Sign in on the server and reconnect.";
+            try { await PhoneStore.PauseServer(api.UserId); }
+            catch { message = "Could not save your sign-out. Check device storage."; }
+        }
+        else if (!expired)
+        {
+            try { await api.Send("logout", "PUT"); }
+            catch { message = "Signed out on this phone. VRChat could not confirm session revocation."; }
+        }
+        api.Dispose();
+        Welcome(message);
+    }
+
+    private void StopSession()
+    {
         active = null;
+        connected = false;
         displayedSync = default;
         CloseSharedClient();
         autoSync?.Cancel();
@@ -271,16 +329,21 @@ internal sealed partial class MainPage : ContentPage
         known.Clear();
         rows.Clear();
         list.ItemsSource = null;
-        Content = Theme.Text("Signing out…", 16, Theme.Mint);
+        Content = Theme.Text("Closing session…", 16, Theme.Mint);
+    }
+
+    internal async Task SwitchServer(string? code)
+    {
+        var previous = active;
+        StopSession();
+        previous?.Dispose();
         await Navigation.PopToRootAsync(false);
-        var message = expired ? "Session expired. Please sign in again." : "";
-        if (!expired)
+        if (code != null) await SignIn(code);
+        else
         {
-            try { await api.Send("logout", "PUT"); }
-            catch { message = "Signed out on this phone. VRChat could not confirm session revocation."; }
+            dockerPaired = false;
+            Welcome();
         }
-        api.Dispose();
-        Welcome(message);
     }
 
     internal void Pause()

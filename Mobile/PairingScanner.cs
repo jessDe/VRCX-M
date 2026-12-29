@@ -149,6 +149,7 @@ internal sealed class PairingScanner : ContentPage
     internal static Task<bool> Confirm(Page page, Pairing pc, bool merge) =>
         page.DisplayAlertAsync(merge ? "Pair and merge data?" : "Connect to PC?",
             $"Only continue if this is your {(pc.IsServer ? "server" : "PC")} at {pc.Address} for {pc.Account}. " +
+            (pc.IsServer ? "Use this server for all VRChat requests and sign in through its session. " : "") +
             (merge ? "Share history, private instance details, notifications, favorites, tags and memos both ways. Merged records remain after unpairing."
                    : "Download the PC library and send pending memo edits."), "Connect", "Cancel");
 }

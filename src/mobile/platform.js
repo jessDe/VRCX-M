@@ -19,10 +19,11 @@ export function appStorage(call) {
     };
 }
 
-export function install(call) {
+export function install(call, serverAccount) {
     const usesAppScheme = location.protocol === 'app:';
     window.vrcxMobile = {
         call,
+        serverAccount,
         usesAppScheme,
         translations: import.meta.glob('../localization/*.json', { query: '?raw', eager: true, import: 'default' }),
         initMemos: async () => (await import('./memos.js')).initMemos(call),

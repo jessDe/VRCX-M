@@ -7,9 +7,23 @@ vi.mock('../database', () => ({ dbVars: { userId: 'usr_self', userPrefix: 'usrse
 vi.mock('../sqlite', () => ({ default: { execute: vi.fn(), executeInsert: vi.fn().mockResolvedValue(42) } }));
 
 afterEach(() => {
+    delete window.vrcxMobile;
     setFeedRecorder();
     vi.useRealTimers();
     vi.clearAllMocks();
+});
+
+test('Docker sessions keep recording on the server even after a timeout, without a delayed Offline preview', async () => {
+    window.vrcxMobile = { serverAccount: 'usr_self' };
+    const sample = { userId: 'usr_friend', created_at: '2026-12-23T15:12:28.186Z' };
+    setFeedRecorder();
+    expect(serverRecordsFeed('usr_self')).toBe(true);
+    expect(serverRecordsFeed('usr_other')).toBe(false);
+    const offline = await feed.addOnlineOfflineToDatabase({ ...sample, type: 'Offline' }, Date.now());
+    expect(offline).toBeUndefined();
+    await feed.addOnlineOfflineToDatabase({ ...sample, type: 'Online' });
+    expect(sqliteService.execute).not.toHaveBeenCalled();
+    expect(sqliteService.executeInsert).not.toHaveBeenCalled();
 });
 
 test('only the confirmed account delegates Feed recording and the role expires', () => {

@@ -152,7 +152,8 @@ foreach (var bad in new[] { "https://sync.example.com", "127.0.0.1", "localhost"
     try { Pairing.Parse(tunnelCode.Replace("sync.example.com",bad)); throw new Exception("Invalid domain accepted"); }
     catch (FormatException) { }
 }
-Check(docker.IsServer && docker.SupportsMerge && !Pairing.Parse(pairingCode).IsServer, "route Docker QR to independent VRChat approval");
+Check(docker.IsServer && docker.SupportsMerge && !Pairing.Parse(pairingCode).IsServer, "select Docker login with a server pairing");
+await TestDocker.Run();
 Check(Pairing.Parse(pairingCode).SupportsMerge && !Pairing.Parse(pairingCode.Replace("vrcx2","vrcx1")).SupportsMerge,
     "QR pairing distinguishes library-only and two-way protocols");
 foreach (var bad in new[] { "https://vrchat.com", pairingCode.Replace("usr_demo","../outside"),
@@ -214,6 +215,17 @@ try
     catch (InvalidDataException) { Check(true, "reject memo edit across accounts"); }
     Check(await PhoneStore.QueueMemo("usr_demo", "World", "wrld_demo", "From Vue", "", default) == 0,
         "clearing an unsynced memo removes it from the queue");
+    await PhoneStore.Remember(tunnelCode, "usr_demo", default);
+    Check((await PhoneStore.Load()).Server?.Account == "usr_demo", "restore Docker before local login");
+    await PhoneStore.QueueMemo("usr_demo", "World", "wrld_demo", "", "Carry forward", default);
+    var upgradedCode = tunnelCode.Replace(new string('A',64), new string('C',64));
+    await PhoneStore.Remember(upgradedCode, "usr_demo", default);
+    var replacement = await PhoneStore.Load();
+    Check(replacement.Code == upgradedCode && replacement.Library.Data.Entries.Single() == entry &&
+        replacement.Library.Pending.Single().Text == "Carry forward", "replace a sync-only QR without losing cached data or edits");
+    await PhoneStore.PauseServer("usr_demo");
+    var paused = await PhoneStore.Load();
+    Check(!paused.MergeEnabled && paused.Server != null, "Docker sign-out keeps only the paired library");
     await PhoneStore.Forget();
     Check(!File.Exists(file) && (await PhoneStore.Load()).Code == "", "forget only PC library");
 }

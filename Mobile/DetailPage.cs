@@ -88,7 +88,7 @@ internal sealed partial class DetailPage : ContentPage
         if (row.Picture.Length > 0)
         {
             var image = new Image { HeightRequest = 180, Aspect = Aspect.AspectFill };
-            image.SetBinding(Image.SourceProperty, new Binding(nameof(Row.Picture), source: row, converter: new Thumbnail()));
+            image.SetBinding(Image.SourceProperty, new Binding(nameof(Row.Picture), source: row, converter: new Thumbnail(() => api)));
             body.Add(Theme.Card(image, 0));
         }
         body.Add(Theme.Text(row.Title, 26, bold: true));

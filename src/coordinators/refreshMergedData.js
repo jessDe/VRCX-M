@@ -1,6 +1,7 @@
 import { getLocalWorldFavorites, getLocalFriendFavorites, getLocalAvatarFavorites } from './favoriteCoordinator';
 import { useGameLogStore } from '../stores/gameLog';
 import { useFeedStore } from '../stores/feed';
+import { useFriendStore } from '../stores/friend';
 
 // Refresh local views only. Historical rows must never replay live notifications.
 export async function refreshMergedData() {
@@ -9,4 +10,5 @@ export async function refreshMergedData() {
     if (log.sessionsViewMode === 'sessions') await log.loadSessionsSegments();
     else await log.gameLogTableLookup();
     await useFeedStore().feedTableLookup();
+    if (window.vrcxMobile?.serverAccount) await useFriendStore().initFriendLogHistoryTable();
 }

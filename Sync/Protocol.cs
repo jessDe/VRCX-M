@@ -16,7 +16,9 @@ internal record Entry(string Kind, string Id, string Name, string Detail, string
 internal record Activity(string Date, string Event, string Name);
 internal record Edit(string Kind, string Id, string Original, string Text);
 internal record Request(string Token, string Account, List<Edit> Edits, string? UserCode = null, bool Merge = false,
-    bool Desktop = false);
+    bool Desktop = false, string? Channel = null);
+internal sealed record ApiCall(string Path, string Method, string? Body, string? ContentType);
+internal sealed record ApiReply(int Status, string Body, string? ContentType = null, byte[]? Bytes = null);
 internal record Handshake(string Account, string? Peer = null);
 internal record MergePage(string Table, long Cursor, long After, bool More, List<string?[]> Rows);
 internal record Snapshot(string Account, List<Entry> Entries, List<Activity> Recent, bool FeedTracking = false);
@@ -53,6 +55,8 @@ internal record Library(Snapshot Data, List<Edit> Pending, DateTimeOffset Update
 }
 
 [JsonSerializable(typeof(Request))]
+[JsonSerializable(typeof(ApiCall))]
+[JsonSerializable(typeof(ApiReply))]
 [JsonSerializable(typeof(Handshake))]
 [JsonSerializable(typeof(MergePage))]
 [JsonSerializable(typeof(Snapshot))]
@@ -63,6 +67,9 @@ internal static class Protocol
 {
     internal const int MaxRequest = 4 * 1024 * 1024;
     internal const int MaxResponse = 64 * 1024 * 1024;
+    internal const int MaxCall = 18 * 1024 * 1024;
+    internal const int MaxReply = 32 * 1024 * 1024;
+    internal const int MaxEvent = 4 * 1024 * 1024;
     internal const int MaxEdits = 50;
     internal const int MaxMemo = 4096;
     internal const string SocketPath = "/vrcx/sync";
@@ -92,11 +99,11 @@ internal static class Protocol
     internal static async Task<byte[]> Read(Stream stream, int limit, CancellationToken ct)
     {
         var prefix = new byte[4];
-        await stream.ReadExactlyAsync(prefix, ct);
+        await stream.ReadExactlyAsync(prefix, ct).ConfigureAwait(false);
         var length = BinaryPrimitives.ReadInt32BigEndian(prefix);
         if (length <= 0 || length > limit) throw new InvalidDataException("Invalid sync message size.");
         var data = new byte[length];
-        await stream.ReadExactlyAsync(data, ct);
+        await stream.ReadExactlyAsync(data, ct).ConfigureAwait(false);
         return data;
     }
 
@@ -105,7 +112,7 @@ internal static class Protocol
         if (data.Length > limit) throw new InvalidDataException("Sync message exceeds the size limit.");
         var prefix = new byte[4];
         BinaryPrimitives.WriteInt32BigEndian(prefix, data.Length);
-        await stream.WriteAsync(prefix, ct);
-        await stream.WriteAsync(data, ct);
+        await stream.WriteAsync(prefix, ct).ConfigureAwait(false);
+        await stream.WriteAsync(data, ct).ConfigureAwait(false);
     }
 }

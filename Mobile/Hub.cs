@@ -26,8 +26,7 @@ internal sealed partial class MainPage
     private readonly CollectionView list = new()
     {
         SelectionMode = SelectionMode.Single,
-        ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Vertical) { ItemSpacing = 8 },
-        ItemTemplate = new DataTemplate(CreateRow)
+        ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Vertical) { ItemSpacing = 8 }
     };
     private CancellationTokenSource? loading;
     private Section? section;
@@ -125,7 +124,7 @@ internal sealed partial class MainPage
         };
     }
 
-    private static View CreateRow()
+    private View CreateRow()
     {
         var title = Theme.Text("", 16, bold: true);
         title.LineBreakMode = LineBreakMode.TailTruncation;
@@ -138,7 +137,7 @@ internal sealed partial class MainPage
         initials.HorizontalTextAlignment = TextAlignment.Center;
         initials.SetBinding(Label.TextProperty, nameof(Row.Initial));
         var image = new Image { Aspect = Aspect.AspectFill, HeightRequest = 50, WidthRequest = 50 };
-        image.SetBinding(Image.SourceProperty, nameof(Row.Picture), converter: new Thumbnail());
+        image.SetBinding(Image.SourceProperty, nameof(Row.Picture), converter: new Thumbnail(() => active));
         var photo = Theme.Card(new Grid { Children = { initials, image } }, 0);
         photo.BackgroundColor = Theme.Base;
         photo.HeightRequest = photo.WidthRequest = 50;
@@ -287,22 +286,23 @@ internal sealed partial class MainPage
     }
 }
 
-internal sealed class Thumbnail : IValueConverter
+internal sealed class Thumbnail(Func<Api?> current) : IValueConverter
 {
     public object? Convert(object? value, Type targetType, object? parameter, System.Globalization.CultureInfo culture)
     {
         if (value is not string text || !Uri.TryCreate(text, UriKind.Absolute, out var uri)
-            || uri.Scheme != "https" || !uri.IsDefaultPort || uri.UserInfo != "" ||
-            !(uri.Host.EndsWith(".vrchat.cloud", StringComparison.OrdinalIgnoreCase) ||
-              uri.Host.EndsWith(".vrchat.com", StringComparison.OrdinalIgnoreCase))) return null;
+            || !Api.IsImageUrl(uri)) return null;
         return ImageSource.FromStream(async ct =>
         {
             try
             {
-                var bytes = await Images.GetByteArrayAsync(uri, ct);
+                if (current() is not { } api) return Stream.Null;
+                var bytes = api.Server != null
+                    ? (await api.ServerImage(uri, ct)).Data
+                    : await Images.GetByteArrayAsync(uri, ct);
                 return new MemoryStream(bytes, writable: false);
             }
-            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or ApiError or ObjectDisposedException)
             {
                 return Stream.Null;
             }

@@ -9,6 +9,7 @@ namespace VRCX.Mobile;
 internal record PhoneState(string Code, Library Library, bool MergeEnabled = false)
 {
     internal static PhoneState Empty => new("", Library.Empty);
+    internal Pairing? Server => Code.Length > 0 && Pairing.Parse(Code) is { IsServer: true } server ? server : null;
 
     internal PhoneState WithEdit(Edit edit, VRCX.Sync.Entry? item = null)
     {
@@ -63,6 +64,19 @@ internal static class PhoneStore
             CheckAccount(state, account);
             var library = state.Library with { Data = state.Library.Data with { Account = account }, Updated = default };
             await Write(new(code, library, true));
+        }
+        finally { Gate.Release(); }
+    }
+
+    // Keep the encrypted offline library and pending edits on sign-out. Only a
+    // deliberate reconnect can resume Docker access and history merging.
+    internal static async Task PauseServer(string account)
+    {
+        await Gate.WaitAsync();
+        try
+        {
+            var state = await Read();
+            if (state.Server?.Account == account) await Write(state with { MergeEnabled = false });
         }
         finally { Gate.Release(); }
     }

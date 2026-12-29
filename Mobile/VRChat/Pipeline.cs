@@ -39,6 +39,19 @@ internal static class Pipeline
     internal static async Task Listen(Api api, Action<FeedEvent> receive, Action<bool> connected, CancellationToken ct,
         Action<string>? forward = null)
     {
+        if (api.Server is { } server)
+        {
+            await server.ListenAsync(connected, raw =>
+            {
+                forward?.Invoke(raw);
+                try
+                {
+                    if (FeedEvent.Parse(System.Text.Encoding.UTF8.GetBytes(raw)) is { } item) receive(item);
+                }
+                catch (System.Text.Json.JsonException) { }
+            }, ct);
+            return;
+        }
         var delay = 5;
         while (!ct.IsCancellationRequested)
         {

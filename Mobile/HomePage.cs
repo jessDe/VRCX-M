@@ -215,8 +215,18 @@ internal sealed class HomePage : ContentPage
             var merge = account != null && pc.SupportsMerge;
             if (account != null && account != pc.Account)
                 throw new InvalidDataException("Pair the same account that is signed in on this phone.");
-            if ((state.Code != code || (merge && !state.MergeEnabled)) &&
-                !await PairingScanner.Confirm(this, pc, merge)) return;
+            if (state.Code != code || (merge && !state.MergeEnabled))
+            {
+                PhoneStore.CheckAccount(state, pc.Account);
+                if (!pc.IsServer && state.Server != null)
+                    throw new InvalidDataException("Forget the Docker pairing before switching to a direct PC connection.");
+                if (!await PairingScanner.Confirm(this, pc, merge || pc.IsServer)) return;
+                if (pc.IsServer)
+                {
+                    await Navigation.NavigationStack.OfType<MainPage>().First().SwitchServer(code);
+                    return;
+                }
+            }
             message.Text = merge ? "Merging history and library…" : "Updating PC library…";
             state = await PhoneStore.Synchronize(account, code, exchange.Token);
             var result = state.Library;
@@ -262,7 +272,7 @@ internal sealed class HomePage : ContentPage
         if (!failedLoad)
         {
             body.Add(Theme.Text("Choose your Docker server’s pairing QR, or start Mobile sync in PC Settings → Integrations.", 16));
-            body.Add(Theme.Text(account == null ? "Library only. To sign in and merge history, scan from the welcome screen."
+            body.Add(Theme.Text(account == null ? "A Docker code connects to your server session. A PC code opens its library only."
                 : "Scan a trusted device to merge history, favorites, tags and memos. You can also paste a code below.", 15, Theme.Muted));
             body.Add(scan);
             body.Add(Theme.Card(input, 10));
@@ -296,7 +306,13 @@ internal sealed class HomePage : ContentPage
             if (!await DisplayAlertAsync("Forget PC?", "This permanently erases the phone’s copy and any unsent memos.", "Erase", "Cancel")) return;
             try
             {
+                var wasServer = state.Server != null;
                 await PhoneStore.Forget();
+                if (wasServer)
+                {
+                    await Navigation.NavigationStack.OfType<MainPage>().First().SwitchServer(null);
+                    return;
+                }
                 state = PhoneState.Empty;
                 selected = "People";
                 search.Text = "";

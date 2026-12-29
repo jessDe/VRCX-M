@@ -4,13 +4,15 @@ VRCX Mobile runs the VRCX Vue client in a .NET 10 MAUI host on Android and iOS. 
 
 ## Sign in
 
-Version 1.3.1 checks the signed-in profile with VRChat after device approval. Keep the app open or return to it after approving. If a browser takes you to the Hello page, sign in at [VRChat](https://vrchat.com/home/login) and open the approval link again in the same browser before the code expires.
+Version 1.4 supports a Docker session as well as standalone operation. With Docker, sign in to VRChat once on the Docker host. The server handles API requests, profile images and live events. The phone keeps the pairing encrypted and never needs the server’s VRChat cookie. A paired phone waits for Docker if the server is offline. The saved library remains available.
 
 For a dense or wrapped terminal QR, use **Show server QR** on a paired PC. The scan screen also offers **Open QR image** and **Paste code**. Use only a trusted VRCX pairing code. Keep any saved image private and remove it when finished. A VRChat login QR authorizes a device and cannot pair a sync server.
 
 **Away from home** — Version 1.3 supports a Docker server behind Cloudflare Tunnel. Follow the [Server setup](https://github.com/jessDe/VRCX-M/blob/Server/SERVER.md#cloudflare-tunnel), then scan its new QR. Confirm that the hostname matches your domain. The phone connects over WSS on port 443 and checks the paired server certificate inside that connection. No Cloudflare app is needed. A LAN QR keeps using the local network.
 
-**From Docker** — Start the service described in `SERVER.md` on the **Server** branch. Choose **Scan PC or server QR** and scan the output of `docker compose exec server dotnet VRCX.Server.dll pair` or the PC client's **Show server QR**. Confirm the trusted host and account, then use **Open vrchat.com** for your phone's own device approval. If already signed in, scan inside the **PC** library. The phone connects directly to the server even when your PC is off. Direct PC pairing remains available.
+**From Docker** — Update the **Server** branch on the host. Enable tracking and sign in using `docker compose exec server dotnet VRCX.Server.dll login` if needed. Choose **Scan PC or server QR** and scan the output of `docker compose exec server dotnet VRCX.Server.dll pair` or the PC client's **Show server QR**. Confirm the host and account. If already signed in, scan inside the **PC** library. Treat the pairing QR as an account credential. A paired client can perform actions as your signed-in account. Keep the code private.
+
+Existing two-way Docker pairings reconnect at launch. If the saved code only allows sync, scan a fresh Docker QR for the same account on the welcome screen. Your existing history and pending edits stay on the phone. **More → Sign out** pauses automatic access on this phone and keeps the library. **Connect to saved Docker server** reconnects without a browser. To return to standalone mode, sync any pending edits before forgetting the pairing in the library. Forgetting erases the cached library and unsent edits.
 
 **From your PC** — Sign in with the updated PC build. In **Settings → Integrations → Mobile sync** start sync and leave that page open. On the phone tap **Scan PC or server QR**, allow camera access and scan your own PC. Confirm the PC and data sharing. Check the code on both screens and select **Approve matching code** on PC within two minutes. VRChat issues the phone a separate session. The QR contains a private pairing secret, never a password or login cookie. A code scan alone cannot sign someone in.
 
@@ -22,7 +24,7 @@ The [device flow](https://next.vrchat.community/reference/create-device-code) ke
 
 ## On your phone
 
-When a paired Docker server confirms that live and profile tracking are running, it records the Feed. Clients show live previews and notifications, then refresh from the server at the next sync. Each client resumes recording after a failed sync, a report that tracking stopped, or roughly two and a half minutes without confirmation. During that interval an outage can leave a gap. Direct PC pairing and older servers keep client recording enabled. Game logs, memos, favorites and other sync data are unaffected.
+In Docker mode the server records the Feed and friendship transitions, including during reconnects. The phone can show live notifications and refreshes saved events on sync. It does not start a second recorder during an outage. Direct PC and standalone modes keep local recording. Phone game logs still come from the selected local file or folder.
 
 **Friends** shows the PC friends sidebar. Use **Feed**, **Search**, and **Notification** for the corresponding PC views. **More** opens the other available views, including friend locations, instances, favorites, friend list and history, moderation, avatars, charts and settings. Tap your display name for your profile. Swipe wide tables and tab strips horizontally.
 

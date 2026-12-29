@@ -8,6 +8,12 @@ export function setFeedRecorder(account = '', until = 0) {
     expires = Math.min(until, Date.now() + 150000);
 }
 
+export function usesDockerSession(account) {
+    return !!account && account === window.vrcxMobile?.serverAccount;
+}
+
 export function serverRecordsFeed(account) {
-    return !!account && account === owner && Date.now() < expires;
+    // Docker is authoritative for the lifetime of a paired session, including
+    // initial store hydration, reconnects and periods between successful syncs.
+    return usesDockerSession(account) || (!!account && account === owner && Date.now() < expires);
 }

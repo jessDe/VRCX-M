@@ -50,7 +50,12 @@ window.startVrcx = async (key) => {
     nonce = key;
     try {
         const { install } = await import('./platform.js');
-        install(call);
+        const serverAccount = await call('serverAccount');
+        if (serverAccount) {
+            const { installServerImages } = await import('./serverImages.js');
+            installServerImages(call);
+        }
+        install(call, serverAccount);
         const { appReady } = await import('../app.js');
         await appReady;
     } catch (error) {
