@@ -107,7 +107,7 @@ internal sealed partial class ProfileFeed
         return true;
     }
 
-    internal void SnapshotPage(JsonArray users, DateTime requested, DateTime utc, bool publicProfile = false)
+    internal void SnapshotPage(JsonArray users, DateTime requested, DateTime utc, bool publicProfile = false, bool offline = false)
     {
         using var db = Open();
         using var tx = db.BeginTransaction();
@@ -120,6 +120,8 @@ internal sealed partial class ProfileFeed
             cmd.Parameters.AddWithValue("@id", id);
             cmd.Parameters.AddWithValue("@at", utc.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture));
             cmd.Parameters.AddWithValue("@name", user.Text("displayName") is { Length: > 0 } name ? name : id);
+            if (!publicProfile)
+                InstanceTimers.Observe(state, cmd, utc, offline ? "friend-offline" : null, user, requested: requested);
             Observe(cmd, user, utc, requested, publicProfile);
         }
         tx.Commit();
@@ -161,7 +163,7 @@ internal sealed partial class ProfileFeed
         var requested = DateTime.UtcNow;
         var path = $"auth/user/friends?n=50&offset={offset}&offline={(offline ? "true" : "false")}";
         if (await api.Send(path, ct: ct) is not JsonArray list) throw new InvalidDataException();
-        SnapshotPage(list, requested, DateTime.UtcNow);
+        SnapshotPage(list, requested, DateTime.UtcNow, offline: offline);
         return list.Count;
     }
 

@@ -8,7 +8,7 @@ namespace VRCX.Server;
 // active/offline and back is common during travel and socket reconnects.
 internal sealed class PresenceFeed
 {
-    private const int DelaySeconds = 170;
+    internal const int DelaySeconds = 170;
     private readonly string connection;
     private readonly string history;
 

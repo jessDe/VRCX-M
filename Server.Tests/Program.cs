@@ -82,6 +82,7 @@ try
     Count("friend_log_history", 2);
     Count("friend_log_current", 0);
     await TestFeed.Run(state, db);
+    TestInstanceTimers.Run(state);
 }
 finally
 {

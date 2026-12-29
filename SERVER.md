@@ -96,6 +96,10 @@ History is additive and uses the existing record keys. Most deletions do not pro
 
 ## Optional always-on tracking
 
+When signed in, Docker remembers when it first sees a friend in a visible instance, even while both apps are closed. Updated PC and mobile clients receive the same start time over their authenticated event connection. A client opening late can show the elapsed time immediately after receiving the snapshot. No new pairing is needed for an existing account-enabled connection.
+
+The clock starts at the first observation. Docker cannot reconstruct the exact arrival of a friend who was already there when tracking began. A new instance or a confirmed departure starts a new visit. The server allows 170 seconds for a brief disconnect and resumes a saved visit after a restart once it sees the same instance again. Private or unknown locations do not expose a timer. Local game logs still supply times for players Docker cannot observe.
+
 In Docker mode one server session handles VRChat API requests and distributes live events to both clients. The clients can show notifications and live previews. Server history arrives with sync. When Docker is unavailable, the clients keep local data and do not open a direct VRChat connection or take over Feed recording. The server must be running to collect events. Direct PC pairing and standalone operation still use their own VRChat sessions.
 
 Pairing does not transmit the server login cookie, password or one-time code to the clients. The server only accepts supported VRChat operations and known media hosts. Authentication and session management remain on the host. Some features such as mobile file uploads remain unavailable. VRChat itself still connects independently when launched.

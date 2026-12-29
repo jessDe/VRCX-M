@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
 using System.Collections.Concurrent;
 using System.Threading.Channels;
 using VRCX.Server.VRChat;
@@ -16,6 +18,34 @@ internal sealed class ApiGateway(State state)
     private readonly ConcurrentDictionary<(Api, string), Lazy<Task<ApiReply>>> lookups = new();
     private Api? current;
     private bool online;
+    private InstanceTime[]? instances;
+
+    internal bool HasListeners
+    {
+        get { lock (gate) return online && listeners.Count > 0; }
+    }
+
+    private ApiReply TimerFrame(InstanceTime[] people) =>
+        new(200, "", Timers: new InstanceSnapshot(state.Account, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), people));
+
+    // The full-account event channel is the only destination for live locations.
+    // The clock ticks locally. A new snapshot is needed only on attach or change.
+    internal void SetInstanceTimes(InstanceTime[] people)
+    {
+        lock (gate)
+        {
+            if (!online || current == null || listeners.Count == 0) return;
+            // The account channel must never expose a credential embedded in an
+            // upstream field, even when that field looks like a valid tag.
+            var secret = current.Session;
+            if (secret.Length == 0) return;
+            people = people.Where(p => !p.Location.Contains(secret, StringComparison.Ordinal) &&
+                !p.UserId.Contains(secret, StringComparison.Ordinal)).ToArray();
+            if (instances != null && instances.SequenceEqual(people)) return;
+            instances = people;
+            Broadcast(TimerFrame(people));
+        }
+    }
 
     private sealed class Attachment(ApiGateway gateway, Api api) : IDisposable
     {
@@ -46,6 +76,7 @@ internal sealed class ApiGateway(State state)
         lock (gate)
         {
             online = value && current != null;
+            if (!online) instances = null;
             Broadcast(new ApiReply(online ? 200 : 503, ""));
         }
     }
@@ -116,9 +147,46 @@ internal sealed class ApiGateway(State state)
         if (call.Method != "GET" || string.IsNullOrEmpty(call.Path) || call.Body != null)
             return await ApiRelay.Execute(api, call, ct);
         var key = (api, call.Path);
-        var pending = lookups.GetOrAdd(key, _ => new Lazy<Task<ApiReply>>(() => ApiRelay.Execute(api, call, ct)));
+        var pending = lookups.GetOrAdd(key, _ => new Lazy<Task<ApiReply>>(() => Read(api, call, ct)));
         try { return await pending.Value; }
         finally { lookups.TryRemove(new KeyValuePair<(Api, string), Lazy<Task<ApiReply>>>(key, pending)); }
+    }
+
+    // A client refresh can confirm a join missed during an upstream reconnect.
+    // Only observe the server's own authenticated friends response, once per GET.
+    private async Task<ApiReply> Read(Api api, ApiCall call, CancellationToken ct)
+    {
+        var requested = DateTime.UtcNow;
+        var session = state.InstanceSession;
+        var reply = await ApiRelay.Execute(api, call, ct);
+        if (reply.Status != 200 || reply.Bytes != null || !Uri.TryCreate(Api.Root, call.Path, out var uri) ||
+            uri.IdnHost != Api.Root.IdnHost || uri.AbsolutePath != Api.Root.AbsolutePath + "auth/user/friends")
+            return reply;
+        lock (gate) if (current != api) return reply;
+        try
+        {
+            if (JsonNode.Parse(reply.Body) is not JsonArray friends) return reply;
+            bool offline = System.Web.HttpUtility.ParseQueryString(uri.Query)["offline"] == "true";
+            using var db = new SqliteConnection(state.Connection);
+            db.Open();
+            using var tx = db.BeginTransaction();
+            var now = DateTime.UtcNow;
+            foreach (var friend in friends.OfType<JsonObject>())
+            {
+                var id = friend.Text("id");
+                if (!ProfileFeed.ValidId(id) || id == state.Account) continue;
+                using var cmd = db.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.Parameters.AddWithValue("@id", id);
+                InstanceTimers.Observe(state, cmd, now, offline ? "friend-offline" : null, friend, requested: requested);
+            }
+            if (session == state.InstanceSession) tx.Commit();
+        }
+        catch (Exception ex) when (ex is SqliteException or JsonException or InvalidOperationException)
+        {
+            // A timer write failure must not discard a valid friend list.
+        }
+        return reply;
     }
 
     private async Task ServeEvents(Stream stream, CancellationToken ct)
@@ -131,6 +199,7 @@ internal sealed class ApiGateway(State state)
         {
             listeners.Add(channel);
             channel.Writer.TryWrite(new ApiReply(online ? 200 : 503, ""));
+            if (online && instances != null) channel.Writer.TryWrite(TimerFrame(instances));
         }
         try
         {
@@ -155,7 +224,11 @@ internal sealed class ApiGateway(State state)
         }
         finally
         {
-            lock (gate) listeners.Remove(channel);
+            lock (gate)
+            {
+                listeners.Remove(channel);
+                if (listeners.Count == 0) instances = null;
+            }
         }
     }
 }

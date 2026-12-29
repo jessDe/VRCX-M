@@ -45,6 +45,11 @@ internal static class TestGateway
                     return Json(new { id = account, displayName = "Test account", nested = new[] { new { authToken = "private" } } });
                 case ("GET", "/api/1/config"):
                     return Json(new { testConfig = true });
+                case ("GET", "/api/1/auth/user/friends?n=50"):
+                    return Json(new[] {
+                        new { id = "usr_visible", location = "wrld_a:123~hidden(usr_friend)" },
+                        new { id = "usr_hidden", location = "private" }
+                    });
                 case ("GET", "/api/1/users/usr_simultaneous"):
                     Interlocked.Increment(ref Lookups);
                     Started.TrySetResult();
@@ -73,20 +78,47 @@ internal static class TestGateway
         }
     }
 
-    private static async Task CheckEvents(ApiGateway gateway, Pairing pc, Pairing phone, CancellationToken ct)
+    private static async Task CheckEvents(State state, ApiGateway gateway, Pairing pc, Pairing phone, CancellationToken ct)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var clients = new[] { pc, phone }.Select(peer =>
         {
             var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var received = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var times = System.Threading.Channels.Channel.CreateUnbounded<InstanceSnapshot>();
             var listener = peer.ListenAsync(online => { if (online) ready.TrySetResult(); },
-                raw => received.TrySetResult(raw), stop.Token);
-            return (ready, received, listener);
+                raw => received.TrySetResult(raw), stop.Token, snapshot => times.Writer.TryWrite(snapshot));
+            return (ready, received, listener, times);
         }).ToArray();
         try
         {
             await Task.WhenAll(clients.Select(c => c.ready.Task)).WaitAsync(ct);
+            var page = await pc.CallAsync("auth/user/friends?n=50", ct: ct);
+            if (page.Status != 200 || !gateway.HasListeners) throw new Exception("No authenticated timer listeners");
+            var people = InstanceTimers.Read(state, DateTime.UtcNow);
+            if (people.Single().UserId != "usr_visible") throw new Exception("Incorrect location visibility");
+            gateway.SetInstanceTimes([..people, new("usr_secret", "wrld_a:123~nonce(fake-token)", people[0].Since)]);
+            gateway.SetInstanceTimes(people.ToArray());
+            foreach (var client in clients)
+            {
+                var snapshot = await client.times.Reader.ReadAsync(ct);
+                if (snapshot.Account != state.Account || snapshot.People.Single() != people[0] || snapshot.Now < people[0].Since)
+                    throw new Exception("Inconsistent Docker times");
+            }
+            // A new connection must receive the original arrival even with no new upstream traffic.
+            var attached = new TaskCompletionSource<InstanceSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using (var late = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                var listener = (phone with { }).ListenAsync(_ => { }, _ => { }, late.Token, data => attached.TrySetResult(data));
+                if ((await attached.Task.WaitAsync(ct)).People.Single() != people[0]) throw new Exception("Lost timer on attach");
+                late.Cancel();
+                await listener;
+            }
+            gateway.SetInstanceTimes([]);
+            foreach (var client in clients)
+                if ((await client.times.Reader.ReadAsync(ct)).People.Length != 0)
+                    throw new Exception("Duplicate snapshot or stale instance");
+            Console.WriteLine("Passed Docker instance times on PC, phone, late subscriber and departure");
             gateway.Publish("""{"type":"friend-online","content":"fake-token"}""");
             const string raw = """{"type":"friend-online","content":"{\"userId\":\"usr_test\",\"authToken\":\"private\"}"}""";
             gateway.Publish(raw);
@@ -162,7 +194,7 @@ internal static class TestGateway
                 throw new Exception("Duplicate upstream profile request");
             if ((await phone.CallAsync("users/usr_simultaneous", ct: ct)).Status != 200 || upstream.Lookups != 2)
                 throw new Exception("Stale profile cached");
-            await CheckEvents(gateway, pc, phone, ct);
+            await CheckEvents(state, gateway, pc, phone, ct);
 
             var calls = upstream.Calls;
             foreach (var path in new[]

@@ -92,6 +92,7 @@ internal sealed class Tracker(State state)
                 Status = "connecting";
                 await api.Restore(cookie, ct);
                 if (api.UserId != state.Account) throw new InvalidDataException();
+                state.BeginInstanceSession();
                 using var attachment = Gateway.Attach(api);
                 using var connection = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 var stream = Pipeline.Listen(api, connected =>
@@ -110,7 +111,9 @@ internal sealed class Tracker(State state)
                     while (!stream.IsCompleted && !profiles.IsCompleted && state.Read(Session) == cookie)
                     {
                         // The socket may remain quiet after the final disconnect.
-                        Presence.Flush(DateTime.UtcNow);
+                        var now = DateTime.UtcNow;
+                        Presence.Flush(now);
+                        if (Gateway.HasListeners) Gateway.SetInstanceTimes(InstanceTimers.Read(state, now));
                         await Task.WhenAny(stream, profiles, Task.Delay(3000, ct));
                     }
                 }
@@ -163,6 +166,8 @@ internal sealed class Tracker(State state)
         cmd.Parameters.AddWithValue("@location", location);
         cmd.Parameters.AddWithValue("@world", obj["world"].Text("name"));
         Presence.Observe(cmd, type, location, user.Text("state"));
+        InstanceTimers.Observe(state, cmd, utc, type, user as JsonObject,
+            obj.ContainsKey("location") ? obj.Text("location") : null);
         if (display != id && type != "friend-delete")
         {
             cmd.CommandText = $"INSERT INTO {p}_friend_log_current(user_id,display_name) VALUES(@id,@name) ON CONFLICT(user_id) DO UPDATE SET display_name=excluded.display_name";

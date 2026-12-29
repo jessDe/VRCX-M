@@ -13,6 +13,8 @@ internal sealed class State(string root, string account, IPAddress host, string?
     internal string Account => account;
     internal IPAddress Host => host;
     internal string? Domain => domain;
+    internal string InstanceSession { get; private set; } = "";
+    internal void BeginInstanceSession() => InstanceSession = Guid.NewGuid().ToString("N");
     internal string Connection => new SqliteConnectionStringBuilder
         { DataSource = Path.Combine(root, "vrcx.sqlite"), DefaultTimeout = 8 }.ToString();
     internal string FilePath(string name) => Path.Combine(root, name);
@@ -52,6 +54,7 @@ internal sealed class State(string root, string account, IPAddress host, string?
 
     internal void Initialize()
     {
+        BeginInstanceSession();
         Directory.CreateDirectory(root);
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(root, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         if (Read("account") is { } owner && owner != account)
@@ -99,6 +102,10 @@ internal sealed class State(string root, string account, IPAddress host, string?
                 initial INTEGER NOT NULL, explicit_avatar INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS tracker_avatars_user ON tracker_avatars(user_id,seq);
+            CREATE TABLE IF NOT EXISTS tracker_instances (
+                user_id TEXT PRIMARY KEY, location TEXT NOT NULL, since INTEGER NOT NULL,
+                observed INTEGER NOT NULL, session TEXT NOT NULL, pending_until INTEGER NOT NULL, removed INTEGER NOT NULL
+            );
             CREATE INDEX IF NOT EXISTS {prefix}_tracker_status_idx ON {prefix}_feed_status(user_id,created_at,id);
             CREATE INDEX IF NOT EXISTS {prefix}_tracker_gps_idx ON {prefix}_feed_gps(user_id,created_at,id);
             """;

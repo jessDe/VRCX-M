@@ -274,6 +274,7 @@ internal static class TestFeed
                     Count(replica, "usr1_feed_bio", 3);
                     Count(replica, "tracker_profiles", 0);
                     Count(replica, "tracker_avatars", 0);
+                    Count(replica, "tracker_instances", 0);
                 }
                 Console.WriteLine("Passed repeated TLS sync for " + (desktop ? "PC" : "mobile"));
             }
