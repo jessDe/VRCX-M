@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { dockerAccount, dockerPaused, dockerSocket, restoreDocker } from '../docker';
+import { dockerAccount, dockerConnected, dockerPaused, dockerSocket, restoreDocker } from '../docker';
 import { serverRecordsFeed, setFeedRecorder } from '../feedRecorder';
 import { instanceEpoch } from '../instanceTimers';
 
@@ -8,6 +8,36 @@ afterEach(() => {
     dockerPaused.value = false;
     vi.useRealTimers();
     vi.unstubAllGlobals();
+});
+
+test('Docker stays connected during a pipeline outage and resets on disconnect, pause and close', async () => {
+    vi.useFakeTimers();
+    dockerAccount.value = 'usr_docker';
+    const read = vi
+        .fn()
+        .mockResolvedValueOnce('{"serverConnected":true,"connected":false,"messages":[]}')
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValue('{"serverConnected":true,"connected":true,"messages":[]}');
+    vi.stubGlobal('AppApi', { ReadDockerPipeline: read });
+    const socket = dockerSocket();
+    socket.onopen = vi.fn();
+    expect(dockerConnected.value).toBe(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(dockerConnected.value).toBe(true);
+    expect(socket.onopen).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(dockerConnected.value).toBe(false);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(dockerConnected.value).toBe(true);
+    expect(socket.onopen).toHaveBeenCalledOnce();
+    dockerPaused.value = true;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(dockerConnected.value).toBe(false);
+    dockerPaused.value = false;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(dockerConnected.value).toBe(true);
+    socket.close();
+    expect(dockerConnected.value).toBe(false);
 });
 
 test('a Docker timer snapshot keeps its native receipt time and survives idle polls and outages', async () => {

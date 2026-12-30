@@ -26,6 +26,8 @@ internal static class TestDockerSession
         const string url = "https://api.vrchat.cloud/api/1/";
         const string asset = "https://assets.vrchat.com/badge.png?size=128";
         const string message = """{"type":"friend-online","content":"{}"}""";
+        var pausePipeline = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var closeLink = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         async Task Serve()
         {
             foreach (var channel in new[] { "api", "events" })
@@ -45,6 +47,9 @@ internal static class TestDockerSession
                     var timers = new InstanceSnapshot(peer.Account, 100000, [new("usr_friend", "wrld_test:1", 10000)]);
                     await Reply(new ApiReply(200, "", Timers: timers));
                     await Reply(new ApiReply(200, message, Timers: timers with { Account = "usr_other" }));
+                    await pausePipeline.Task.WaitAsync(ct);
+                    await Reply(new ApiReply(503, ""));
+                    await closeLink.Task.WaitAsync(ct);
                     return;
                 }
                 for (var i = 0; i < 7; i++)
@@ -123,7 +128,8 @@ internal static class TestDockerSession
             {
                 var snapshot = timers.Deserialize(SyncJson.Default.InstanceSnapshot);
                 var receivedAt = batch.RootElement.GetProperty("receivedAt").GetInt64();
-                if (receivedTimers || snapshot?.Account != peer.Account || snapshot.Now != 100000 ||
+                if (!batch.RootElement.GetProperty("serverConnected").GetBoolean() ||
+                    receivedTimers || snapshot?.Account != peer.Account || snapshot.Now != 100000 ||
                     snapshot.People is not [{ UserId: "usr_friend", Location: "wrld_test:1", Since: 10000 }] ||
                     receivedAt < started || receivedAt > DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
                     throw new Exception("Invalid or repeated Docker instance timers");
@@ -136,7 +142,26 @@ internal static class TestDockerSession
         using var idle = JsonDocument.Parse(session.ReadEvents());
         if (!receivedTimers || idle.RootElement.TryGetProperty("timers", out _))
             throw new Exception("Docker instance timers must arrive once per snapshot");
+        if (!idle.RootElement.GetProperty("connected").GetBoolean() || !idle.RootElement.GetProperty("serverConnected").GetBoolean())
+            throw new Exception("Both Docker and the VRChat pipeline should be connected");
+        pausePipeline.SetResult();
+        while (true)
+        {
+            using var paused = JsonDocument.Parse(session.ReadEvents());
+            if (!paused.RootElement.GetProperty("serverConnected").GetBoolean())
+                throw new Exception("Reported Docker offline while the authenticated event stream was still open");
+            if (!paused.RootElement.GetProperty("connected").GetBoolean()) break;
+            await Task.Delay(20, ct);
+        }
+        closeLink.SetResult();
         await server;
+        while (true)
+        {
+            using var closed = JsonDocument.Parse(session.ReadEvents());
+            if (!closed.RootElement.GetProperty("serverConnected").GetBoolean()) break;
+            await Task.Delay(20, ct);
+        }
+        Console.WriteLine("Passed independent Docker and upstream WebSocket connection states");
         Console.WriteLine("Passed pinned desktop login, account isolation, images, uploads, relayed pipeline and instance timers");
     }
 }

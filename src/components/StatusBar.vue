@@ -157,6 +157,18 @@
                             </HoverCardContent>
                         </HoverCard>
 
+                        <TooltipWrapper v-if="dockerAccount && visibility.docker" :content="dockerTooltip" side="top">
+                            <div
+                                role="status"
+                                :aria-label="dockerTooltip"
+                                class="flex items-center gap-1 px-2 h-[22px] whitespace-nowrap border-r border-border">
+                                <span
+                                    class="inline-block size-2 rounded-full shrink-0"
+                                    :class="dockerConnected ? 'bg-status-online' : 'bg-status-offline-alt'" />
+                                <span class="text-foreground text-[11px]">Docker</span>
+                            </div>
+                        </TooltipWrapper>
+
                         <TooltipWrapper v-if="visibility.ws" :content="wsTooltip" side="top">
                             <div class="flex items-center gap-1 px-2 h-[22px] whitespace-nowrap border-r border-border">
                                 <span
@@ -324,6 +336,13 @@
                     {{ t('status_bar.proxy') }}
                 </ContextMenuCheckboxItem>
                 <ContextMenuCheckboxItem
+                    v-if="dockerAccount"
+                    :model-value="visibility.docker"
+                    @select.prevent
+                    @update:model-value="toggleVisibility('docker')">
+                    Docker
+                </ContextMenuCheckboxItem>
+                <ContextMenuCheckboxItem
                     :model-value="visibility.ws"
                     @select.prevent
                     @update:model-value="toggleVisibility('ws')">
@@ -419,6 +438,7 @@
     import { TooltipWrapper } from '@/components/ui/tooltip';
     import { useI18n } from 'vue-i18n';
     import { openExternalLink } from '@/shared/utils/appActions';
+    import { dockerAccount, dockerConnected } from '@/services/docker';
     import { wsState } from '@/services/websocket';
 
     import dayjs from 'dayjs';
@@ -615,6 +635,11 @@
         }
         return `hsl(${value})`;
     }
+
+    const dockerTooltip = computed(() => {
+        const state = dockerConnected.value ? t('status_bar.ws_connected') : t('status_bar.ws_disconnected');
+        return `Docker: ${state}`;
+    });
 
     const wsTooltip = computed(() => {
         const state = wsState.connected ? t('status_bar.ws_connected') : t('status_bar.ws_disconnected');

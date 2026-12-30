@@ -20,6 +20,7 @@ internal sealed class DockerSession : IDisposable
     private InstanceSnapshot? pendingTimers;
     private long receivedAt;
     private volatile bool online;
+    private volatile bool serverConnected;
     private Task? listener;
     private int checkedNotifications;
     private static readonly TimeSpan NotificationLifetime = TimeSpan.FromMinutes(10);
@@ -127,11 +128,12 @@ internal sealed class DockerSession : IDisposable
     {
         lock (events)
         {
-            listener ??= Task.Run(() => Peer.ListenAsync(value => online = value, Receive, stop.Token, ReceiveTimers));
+            listener ??= Task.Run(() => Peer.ListenAsync(value => online = value, Receive, stop.Token,
+                ReceiveTimers, value => serverConnected = value));
             var batch = new List<string>();
             while (batch.Count < 64 && events.TryDequeue(out var raw)) batch.Add(raw);
-            if (pendingTimers == null) return JsonSerializer.Serialize(new { connected = online, messages = batch });
-            var frame = JsonSerializer.Serialize(new { connected = online, messages = batch, timers = pendingTimers, receivedAt });
+            if (pendingTimers == null) return JsonSerializer.Serialize(new { serverConnected, connected = online, messages = batch });
+            var frame = JsonSerializer.Serialize(new { serverConnected, connected = online, messages = batch, timers = pendingTimers, receivedAt });
             pendingTimers = null;
             return frame;
         }

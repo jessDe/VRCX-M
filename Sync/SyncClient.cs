@@ -196,7 +196,7 @@ internal record Pairing(IPAddress? Host, int Port, byte[] Pin, string Token, str
     }
 
     internal async Task ListenAsync(Action<bool> connected, Action<string> receive, CancellationToken ct,
-        Action<InstanceSnapshot>? timers = null)
+        Action<InstanceSnapshot>? timers = null, Action<bool>? serverConnected = null)
     {
         if (!IsServer) throw new InvalidOperationException("Pair a Docker server first.");
         bool? online = null;
@@ -214,6 +214,8 @@ internal record Pairing(IPAddress? Host, int Port, byte[] Pin, string Token, str
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeout.CancelAfter(TimeSpan.FromSeconds(20));
                 using var link = await Connect("events", timeout.Token).ConfigureAwait(false);
+                // The authenticated Docker link can stay up while VRChat reconnects.
+                serverConnected?.Invoke(true);
                 while (!ct.IsCancellationRequested)
                 {
                     timeout.CancelAfter(TimeSpan.FromSeconds(45));
@@ -229,7 +231,11 @@ internal record Pairing(IPAddress? Host, int Port, byte[] Pin, string Token, str
             }
             catch (Exception) when (!ct.IsCancellationRequested) { }
             catch (Exception) when (ct.IsCancellationRequested) { return; }
-            finally { SetOnline(false); }
+            finally
+            {
+                SetOnline(false);
+                serverConnected?.Invoke(false);
+            }
             await Task.Delay(TimeSpan.FromSeconds(delay), ct).ConfigureAwait(false);
             delay = Math.Min(30, delay * 2);
         }

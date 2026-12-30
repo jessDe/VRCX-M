@@ -1,8 +1,10 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createI18n } from 'vue-i18n';
 import { createTestingPinia } from '@pinia/testing';
 import { mount } from '@vue/test-utils';
-import { ref } from 'vue';
+import { nextTick, ref } from 'vue';
+import { dockerAccount, dockerConnected } from '../../services/docker';
+import configRepository from '../../services/config';
 
 import StatusBar from '../StatusBar.vue';
 import en from '../../localization/en.json';
@@ -115,6 +117,7 @@ const stubs = {
     ContextMenuTrigger: { template: '<div><slot /></div>' },
     ContextMenuContent: { template: '<div><slot /></div>' },
     ContextMenuCheckboxItem: {
+        name: 'ContextMenuCheckboxItem',
         template: '<div><slot /></div>',
         props: ['modelValue']
     },
@@ -205,6 +208,48 @@ function mountStatusBar(storeOverrides = {}) {
         }
     });
 }
+
+describe('StatusBar.vue - Docker indicator', () => {
+    afterEach(() => {
+        dockerAccount.value = '';
+        vi.clearAllMocks();
+    });
+
+    test('only shows Docker for a selected server and keeps it independent of WebSocket', async () => {
+        const wrapper = mountStatusBar();
+        expect(wrapper.text()).not.toContain('Docker');
+        dockerAccount.value = 'usr_test';
+        await nextTick();
+        expect(wrapper.get('[aria-label="Docker: Disconnected"] .bg-status-offline-alt').exists()).toBe(true);
+        dockerConnected.value = true;
+        await nextTick();
+        expect(wrapper.get('[aria-label="Docker: Connected"] .bg-status-online').exists()).toBe(true);
+        const webSocket = wrapper.findAll('[data-testid="tooltip"]').find((item) => item.text().includes('WebSocket'));
+        expect(webSocket.find('.bg-status-offline-alt').exists()).toBe(true);
+        dockerAccount.value = '';
+        await nextTick();
+        expect(wrapper.text()).not.toContain('Docker');
+        wrapper.unmount();
+    });
+
+    test('right-click menu hides just Docker and persists the preference', async () => {
+        dockerAccount.value = 'usr_test';
+        const wrapper = mountStatusBar();
+        await nextTick();
+        const toggle = wrapper
+            .findAllComponents({ name: 'ContextMenuCheckboxItem' })
+            .find((item) => item.text() === 'Docker');
+        toggle.vm.$emit('update:modelValue', false);
+        await nextTick();
+        expect(wrapper.find('[aria-label^="Docker:"]').exists()).toBe(false);
+        expect(wrapper.find('canvas').exists()).toBe(true);
+        expect(configRepository.setString).toHaveBeenCalledWith(
+            'VRCX_statusBarVisibility',
+            expect.stringContaining('"docker":false')
+        );
+        wrapper.unmount();
+    });
+});
 
 describe('StatusBar.vue - Servers indicator', () => {
     beforeEach(() => {

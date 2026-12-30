@@ -7,6 +7,7 @@ export const defaultVisibility = {
     vrchat: true,
     steamvr: true,
     proxy: true,
+    docker: true,
     ws: true,
     nowPlaying: true,
     uptime: true,
