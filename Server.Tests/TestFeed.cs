@@ -119,6 +119,54 @@ internal static class TestFeed
         if (cmd.ExecuteNonQuery() != expected) throw new Exception($"Unexpected relationship result for {id} {type} at {seconds}");
     }
 
+    private static void ProfileChange(SqliteConnection db, string id, string type, int minutes, string from, string to, int expected)
+    {
+        var field = type == "TrustLevel" ? "trust_level" : "display_name";
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = $"""
+            INSERT INTO usr1_friend_log_history(user_id,type,created_at,previous_{field},{field})
+            VALUES(@id,@type,@at,@from,@to)
+            """;
+        var at = new DateTime(2026, 12, 29, 21, 34, 0, DateTimeKind.Utc).AddMinutes(minutes);
+        cmd.Parameters.AddWithValue("@id", id);
+        cmd.Parameters.AddWithValue("@type", type);
+        cmd.Parameters.AddWithValue("@at", at.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture));
+        cmd.Parameters.AddWithValue("@from", from);
+        cmd.Parameters.AddWithValue("@to", to);
+        if (cmd.ExecuteNonQuery() != expected) throw new Exception($"Unexpected {type} result for {id} at {minutes}");
+    }
+
+    private static void CheckProfileChanges(State state, SqliteConnection db)
+    {
+        foreach (var type in new[] { "DisplayName", "TrustLevel" })
+        {
+            var other = type == "DisplayName" ? "TrustLevel" : "DisplayName";
+            var id = "usr_" + type;
+            ProfileChange(db, id, type, 0, "A", "B", 1);
+            ProfileChange(db, id, other, 30, "A", "B", 1);
+            ProfileChange(db, "usr_other_" + type, type, 60, "A", "B", 1);
+            ProfileChange(db, id, type, 787, "A", "B", 0); // 21:34 and 10:41 the next day
+            ProfileChange(db, id, type, -3000, "A", "B", 0);
+            ProfileChange(db, id, type, 800, "B", "A", 1);
+            ProfileChange(db, id, type, 801, "A", "B", 1);
+            ProfileChange(db, id, type, 799, "A", "B", 0);
+            ProfileChange(db, id, type, 802, "C", "B", 1);
+            ProfileChange(db, id, type, 803, "C", "D", 1);
+            Count(db, $"usr1_friend_log_history WHERE user_id='{id}' AND type='{type}'", 5);
+        }
+
+        // Simulate duplicate rows already present in an upgraded volume.
+        ProfileChange(db, "usr_legacy", "Legacy", 0, "A", "B", 1);
+        ProfileChange(db, "usr_legacy", "Legacy", 787, "A", "B", 1);
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "UPDATE usr1_friend_log_history SET type='DisplayName' WHERE user_id='usr_legacy'";
+        cmd.ExecuteNonQuery();
+        _ = new DatabaseMerge(db, state.Account);
+        ProfileChange(db, "usr_legacy", "DisplayName", 2000, "A", "B", 0);
+        Count(db, "usr1_friend_log_history WHERE user_id='usr_legacy'", 2);
+        Console.WriteLine("Passed delayed profile observations, reverse imports, real reversals and preserved history");
+    }
+
     internal static async Task Run(State state, SqliteConnection db)
     {
         var tracker = new Tracker(state);
@@ -219,6 +267,7 @@ internal static class TestFeed
         }
         Console.WriteLine("Passed two-second Feed boundaries and rapid changes on all Feed tables");
         CheckPresence(state, db);
+        CheckProfileChanges(state, db);
         InsertFriend(db, "usr_bounds", "Friend", 180, 1);
         InsertFriend(db, "usr_bounds", "TrustLevel", 100, 1);
         InsertFriend(db, "usr_bounds", "Friend", 0, 0);
@@ -228,6 +277,8 @@ internal static class TestFeed
         InsertFriend(db, "usr_bounds", "Friend", 370, 1);
         InsertFriend(db, "usr_bounds", "Unfriend", 375, 1);
         InsertFriend(db, "usr_sync", "Friend", 0, 1);
+        ProfileChange(db, "usr_profile_sync", "DisplayName", 0, "A", "B", 1);
+        ProfileChange(db, "usr_profile_sync", "TrustLevel", 787, "C", "D", 1);
 
         using var server = new SyncServer(IPAddress.Loopback, 0, state.Account, state.Connection,
             state.Certificate(), state.Read("token"), state.Host) { IsFeedTracking = () => tracker.RecordingFeed };
@@ -255,6 +306,8 @@ internal static class TestFeed
                 replica.Open();
                 ObserveLogin(replica, desktop ? "186" : "717");
                 InsertFriend(replica, "usr_sync", "Friend", desktop ? 120 : 60, 1);
+                ProfileChange(replica, "usr_profile_sync", "DisplayName", 787, "A", "B", 1);
+                ProfileChange(replica, "usr_profile_sync", "TrustLevel", 0, "C", "D", 1);
                 tracker.Status = "connected";
                 tracker.Profiles.Status = "running";
                 if ((await peer.SyncAsync(Library.Empty, timeout.Token)).Data.FeedTracking)
@@ -270,6 +323,8 @@ internal static class TestFeed
                     Count(db, "usr1_feed_online_offline WHERE user_id='usr_near'", 1);
                     Count(replica, "usr1_friend_log_history WHERE user_id='usr_sync'", 1);
                     Count(db, "usr1_friend_log_history WHERE user_id='usr_sync'", 1);
+                    Count(replica, "usr1_friend_log_history WHERE user_id='usr_profile_sync'", 2);
+                    Count(db, "usr1_friend_log_history WHERE user_id='usr_profile_sync'", 2);
                     Count(replica, "usr1_feed_avatar", 4);
                     Count(replica, "usr1_feed_bio", 3);
                     Count(replica, "tracker_profiles", 0);
