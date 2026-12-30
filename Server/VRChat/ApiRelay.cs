@@ -127,9 +127,17 @@ internal static class ApiRelay
             foreach (var value in array) Strip(value);
     }
 
-    internal static string? Event(string raw, string session)
+    internal static bool Sensitive(string text, string session, string? trusted) =>
+        session.Length == 0 || text.Contains(session, StringComparison.Ordinal) ||
+        (trusted != null && text.Contains(trusted, StringComparison.Ordinal));
+
+    private static bool Sensitive(byte[] bytes, string session, string? trusted) =>
+        session.Length == 0 || bytes.AsSpan().IndexOf(Encoding.UTF8.GetBytes(session)) >= 0 ||
+        (trusted != null && bytes.AsSpan().IndexOf(Encoding.UTF8.GetBytes(trusted)) >= 0);
+
+    internal static string? Event(string raw, string session, string? trusted = null)
     {
-        if (raw.Length > 512 * 1024 || session.Length == 0 || raw.Contains(session, StringComparison.Ordinal)) return null;
+        if (raw.Length > 512 * 1024 || Sensitive(raw, session, trusted)) return null;
         try
         {
             var envelope = JsonNode.Parse(raw);
@@ -148,7 +156,8 @@ internal static class ApiRelay
                 envelope["content"] = body?.ToJsonString();
             }
             Strip(envelope);
-            return envelope.ToJsonString();
+            var safe = envelope.ToJsonString();
+            return Sensitive(safe, session, trusted) ? null : safe;
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException) { return null; }
     }
@@ -206,8 +215,12 @@ internal static class ApiRelay
                 }
             }
 
+            var session = api.Session;
+            var trusted = api.TrustedCookie?.Value;
             using var response = media || statusPage ? await Media.SendAsync(request, ct) : await api.SendAuthenticated(request, ct);
             var status = (int)response.StatusCode;
+            if (!media && !statusPage && status == 401)
+                return Error(503, "Docker is checking the VRChat session. Try again shortly.");
             if (status is >= 300 and < 400)
             {
                 // A verified API file may redirect to a CDN. Never forward cookies or
@@ -219,16 +232,22 @@ internal static class ApiRelay
                 continue;
             }
             var mime = response.Content.Headers.ContentType?.MediaType;
+            // An API response may rotate a cookie and echo either value.
+            var current = api.Session;
+            var device = api.TrustedCookie?.Value;
+            var changed = session != current || trusted != device;
             if (response.IsSuccessStatusCode && (media || mime?.StartsWith("image/") == true ||
                 mime is "application/octet-stream" or "audio/ogg"))
             {
                 if (mime is "text/html" or "image/svg+xml") return denied;
                 var bytes = await response.Content.ReadAsByteArrayAsync(ct);
+                if (Sensitive(bytes, session, trusted) || (changed && Sensitive(bytes, current, device)))
+                    return Error(502, "VRChat returned an invalid session response.");
                 return new(status, "", ImageFormat(bytes) ?? mime ?? "application/octet-stream", bytes);
             }
             var data = await response.Content.ReadAsStringAsync(ct);
             if (data.Length == 0) return new(status, "", mime);
-            if (api.Session.Length == 0 || data.Contains(api.Session, StringComparison.Ordinal))
+            if (Sensitive(data, session, trusted) || (changed && Sensitive(data, current, device)))
                 return Error(502, "VRChat returned an invalid session response.");
             if (!response.IsSuccessStatusCode && mime != "application/json")
                 return Error(status, "VRChat declined the request.");
@@ -238,10 +257,16 @@ internal static class ApiRelay
                 var result = JsonNode.Parse(data);
                 if (response.IsSuccessStatusCode && path.Split('/') is ["file", _, _, "file" or "signature", "start"] parts &&
                     (result is not JsonObject target || !PrepareUpload(api, parts[3], target))) return denied;
-                if (path.TrimEnd('/') == "auth/user" && status == 200 && result.Text("id") != api.UserId)
+                if (path.TrimEnd('/') == "auth/user" && status == 200 &&
+                    (result.Text("id") != api.UserId || result?["requiresTwoFactorAuth"] is JsonArray { Count: > 0 }))
+                {
+                    api.RequestSessionCheck();
                     return Error(503, "Check the VRChat login on the Docker host.");
+                }
                 Strip(result);
                 data = result!.ToJsonString();
+                if (Sensitive(data, session, trusted) || (changed && Sensitive(data, current, device)))
+                    return Error(502, "VRChat returned an invalid session response.");
             }
             return new(status, data, mime);
         }

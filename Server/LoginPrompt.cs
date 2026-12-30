@@ -4,17 +4,21 @@ namespace VRCX.Server;
 
 internal static class LoginPrompt
 {
-    internal static Task SignIn(Api api, CancellationToken ct)
+    internal static async Task<Credentials?> SignIn(Api api, bool remember, CancellationToken ct)
     {
         if (Console.IsInputRedirected || Console.IsOutputRedirected)
             throw new InvalidDataException("Use an interactive terminal: docker compose exec server dotnet VRCX.Server.dll login");
 
+        if (remember)
+            Console.WriteLine("After sign-in the Docker volume will contain your protected login and its keys. Keep backups private. Use logout to forget it.");
         Console.Write("VRChat username: ");
         var username = Console.ReadLine()?.Trim();
         ct.ThrowIfCancellationRequested();
         if (string.IsNullOrEmpty(username)) throw new InvalidDataException("Enter your VRChat username.");
-        return api.LoginWithPassword(username, ReadHidden("Password", ct), factor =>
+        var password = ReadHidden("Password", ct);
+        await api.LoginWithPassword(username, password, factor =>
             ReadHidden(factor == LoginFactor.Email ? "Email code" : "Authenticator code", ct), ct);
+        return remember ? new(username, password) : null;
     }
 
     private static string ReadHidden(string label, CancellationToken ct)

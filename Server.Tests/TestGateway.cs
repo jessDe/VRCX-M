@@ -45,6 +45,11 @@ internal static class TestGateway
                     return Json(new { id = account, displayName = "Test account", nested = new[] { new { authToken = "private" } } });
                 case ("GET", "/api/1/config"):
                     return Json(new { testConfig = true });
+                case ("GET", "/api/1/users/usr_echo"):
+                    return Json(new { field = "private-device-cookie" });
+                case ("POST", "/api/1/invite/usr_rejected"):
+                    Interlocked.Increment(ref Invites);
+                    return new HttpResponseMessage(HttpStatusCode.Unauthorized);
                 case ("GET", "/api/1/auth/user/friends?n=50"):
                     return Json(new[] {
                         new { id = "usr_visible", location = "wrld_a:123~hidden(usr_friend)" },
@@ -97,7 +102,8 @@ internal static class TestGateway
             if (page.Status != 200 || !gateway.HasListeners) throw new Exception("No authenticated timer listeners");
             var people = InstanceTimers.Read(state, DateTime.UtcNow);
             if (people.Single().UserId != "usr_visible") throw new Exception("Incorrect location visibility");
-            gateway.SetInstanceTimes([..people, new("usr_secret", "wrld_a:123~nonce(fake-token)", people[0].Since)]);
+            gateway.SetInstanceTimes([..people, new("usr_secret", "wrld_a:123~nonce(fake-token)", people[0].Since),
+                new("usr_secret", "wrld_a:123~nonce(private-device-cookie)", people[0].Since)]);
             gateway.SetInstanceTimes(people.ToArray());
             foreach (var client in clients)
             {
@@ -120,6 +126,7 @@ internal static class TestGateway
                     throw new Exception("Duplicate snapshot or stale instance");
             Console.WriteLine("Passed Docker instance times on PC, phone, late subscriber and departure");
             gateway.Publish("""{"type":"friend-online","content":"fake-token"}""");
+            gateway.Publish("""{"type":"friend-online","content":"private-device-cookie"}""");
             const string raw = """{"type":"friend-online","content":"{\"userId\":\"usr_test\",\"authToken\":\"private\"}"}""";
             gateway.Publish(raw);
             var events = await Task.WhenAll(clients.Select(c => c.received.Task)).WaitAsync(ct);
@@ -148,6 +155,7 @@ internal static class TestGateway
         var ct = timeout.Token;
         var upstream = new Fixture(state.Account);
         using var api = new Api(upstream, new CookieContainer());
+        api.UseTrustedCookie(new SavedCookie("private-device-cookie"));
         await api.Restore(Session, ct);
         var gateway = new ApiGateway(state);
         using var server = new SyncServer(IPAddress.Loopback, 0, state.Account, state.Connection,
@@ -171,6 +179,12 @@ internal static class TestGateway
             var invite = await pc.CallAsync("invite/usr_other", "POST", Invite, ct, "application/json");
             if (invite.Status != 200 || !invite.Body.Contains("not_test") || upstream.Invites != 1)
                 throw new Exception("Invite not submitted exactly once");
+            var failure = await pc.CallAsync("invite/usr_rejected", "POST", Invite, ct, "application/json");
+            if (failure.Status != 503 || upstream.Invites != 2 || !api.TakeSessionCheck() || api.TakeSessionCheck())
+                throw new Exception("Failed request was replayed or did not schedule one check");
+            var echo = await phone.CallAsync("users/usr_echo", ct: ct);
+            if (echo.Status != 502 || echo.Body.Contains("private-device-cookie"))
+                throw new Exception("Remembered-device cookie exposed to a client");
             var profile = await phone.CallAsync("users/" + state.Account, "PUT", Profile, ct);
             if (profile.Status != 200 || !profile.Body.Contains("Updated on phone")) throw new Exception("Profile update failed");
             var upload = await pc.CallAsync("file/image", "POST", Convert.ToBase64String(Upload), ct, Multipart);

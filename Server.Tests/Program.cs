@@ -19,6 +19,7 @@ foreach (var invalid in new[] { "", complete.Replace("https:", "http:"), complet
 }
 Console.WriteLine("Passed VRChat verification URL, account code and polling secret checks");
 await TestLogin.Run();
+await TestRenewal.Run();
 
 var dir = Directory.CreateTempSubdirectory("VRCX-test-");
 try
@@ -46,6 +47,7 @@ try
     catch (InvalidDataException) { Console.WriteLine("Passed stable identity, rotation and volume isolation"); }
 
     await TestGateway.Run(state);
+    await TestRenewal.RunTracker(state);
     var tracker = new Tracker(state);
     var timestamp = DateTime.UtcNow;
     void Record(string type, object content)

@@ -56,6 +56,7 @@ internal static class TestLogin
             {
                 profiles++;
                 if (ctx.Request.Cookies["auth"] != "local-session") return Results.Unauthorized();
+                if (ctx.Request.Cookies.ContainsKey("twoFactorAuth")) return Results.StatusCode(500);
                 return Results.Json(new { id = "usr_verified" });
             }
             attempts++;
@@ -63,6 +64,14 @@ internal static class TestLogin
                 return Results.StatusCode(500);
             if (int.TryParse(scenario, out var status))
                 return Results.Json(new { error = $"{username} {password} {code} {basic}" }, statusCode: status);
+            if (scenario == "renew")
+            {
+                if (ctx.Request.Headers.Cookie.ToString() != "twoFactorAuth=remembered-device")
+                    return Results.StatusCode(500);
+                ctx.Response.Headers.Append("Set-Cookie", "auth=renewed-session; Path=/; Secure; HttpOnly");
+                ctx.Response.Headers.Append("Set-Cookie", "twoFactorAuth=updated-device; Max-Age=3600; Path=/; Secure; HttpOnly");
+                return Results.Json(new { id = "usr_verified" });
+            }
             if (scenario == "missing-cookie") return Results.Json(new { id = "usr_verified" });
             var cookie = scenario == "plain" ? "local-session" : "pending";
             ctx.Response.Headers.Append("Set-Cookie", $"auth={cookie}; Path=/; Secure; HttpOnly");
@@ -85,7 +94,24 @@ internal static class TestLogin
                 return Results.StatusCode(500);
             if (scenario == "rejected") return Results.Json(new { verified = false });
             ctx.Response.Headers.Append("Set-Cookie", "auth=local-session; Path=/; Secure; HttpOnly");
+            if (scenario == "remember")
+                ctx.Response.Headers.Append("Set-Cookie", "twoFactorAuth=remembered-device; Domain=.vrchat.cloud; Max-Age=3600; Path=/; Secure; HttpOnly");
             return Results.Json(new { verified = true });
+        });
+        app.MapGet("/api/1/auth", (HttpContext ctx) =>
+        {
+            // Compare the entire header so a stale cookie with the same name cannot hide behind the new one.
+            if (ctx.Request.Headers.ContainsKey("Authorization")) return Results.StatusCode(500);
+            var rotation = ctx.Request.Headers.Cookie.ToString() switch
+            {
+                "auth=local-session" => "auth=domain-session; Domain=.vrchat.cloud; Max-Age=3600",
+                "auth=domain-session" => "auth=host-session; Max-Age=3600",
+                "auth=host-session" => "auth=; Max-Age=0",
+                _ => null
+            };
+            if (rotation == null) return Results.StatusCode(500);
+            ctx.Response.Headers.Append("Set-Cookie", rotation + "; Path=/; Secure; HttpOnly");
+            return rotation.StartsWith("auth=;") ? Results.Unauthorized() : Results.Json(new { ok = true });
         });
         await app.StartAsync();
         try
@@ -113,11 +139,12 @@ internal static class TestLogin
                 throw new Exception("Managed cookie handoff failed");
             Console.WriteLine("Passed HTTPS device approval, multiple cookies and verified profile");
 
-            async Task Check(string name, LoginFactor? factor = null, bool success = true)
+            async Task<SavedCookie?> Check(string name, LoginFactor? factor = null, bool success = true)
             {
                 scenario = name;
                 attempts = verifications = profiles = 0;
                 using var login = NewClient();
+                SavedCookie? remembered = null;
                 int prompts = 0;
                 try
                 {
@@ -132,11 +159,19 @@ internal static class TestLogin
                     try
                     {
                         var state = new State(folder.FullName, login.UserId, IPAddress.Loopback);
-                        await Tracker.SaveLogin(state, login, default);
-                        if (folder.GetFiles().Length != 1 || state.Read("tracking.session") != "local-session")
+                        var remember = name == "remember";
+                        await Tracker.SaveLogin(state, login, default, remember ? new(username, password) : null);
+                        var saved = new SessionStore(state).Read();
+                        var payload = state.Read("tracking.session");
+                        if (folder.GetFiles().Length != 2 || !File.Exists(state.FilePath("tracking.lock")) ||
+                            saved?.Auth.Value != "local-session" || saved.Trusted != (remember ? login.TrustedCookie : null) ||
+                            (saved.Remembered != null) != remember ||
+                            payload == null || new[] { username, password, code, basic }.Any(value =>
+                                payload.Contains(JsonSerializer.Serialize(value), StringComparison.Ordinal)))
                             throw new Exception("Unexpected persisted login data");
+                        remembered = saved.Trusted;
                         using var restarted = NewClient();
-                        await restarted.Restore(state.Read("tracking.session")!, default);
+                        await restarted.Restore(saved.Auth, default);
                         if (restarted.UserId != login.UserId) throw new Exception($"Session did not survive restart: {name}");
                         try
                         {
@@ -156,6 +191,7 @@ internal static class TestLogin
                 }
                 if (attempts != 1 || prompts != (factor == null ? 0 : 1) || verifications != prompts)
                     throw new Exception($"Incorrect number of credential or code submissions: {name}");
+                return remembered;
             }
             await Check("plain");
             await Check("email", LoginFactor.Email);
@@ -163,6 +199,49 @@ internal static class TestLogin
             await Check("rejected", LoginFactor.Authenticator, false);
             foreach (var failure in new[] { "401", "403", "429", "missing-cookie", "unsupported" })
                 await Check(failure, success: false);
+
+            var remembered = await Check("remember", LoginFactor.Authenticator);
+            if (remembered is not { Value: "remembered-device", Expired: false, Expires: not null } trusted)
+                throw new Exception("Verification lost the remembered-device cookie or its expiry");
+            using var expired = NewClient();
+            var stale = trusted with { Expires = DateTimeOffset.UtcNow.AddMinutes(-1) };
+            expired.UseTrustedCookie(stale);
+            var before = profiles;
+            try
+            {
+                await expired.Restore(stale, default);
+                throw new Exception("Restored an expired session");
+            }
+            catch (ApiError ex) when (ex.Status == 401) { }
+            if (expired.TrustedCookie != null || profiles != before)
+                throw new Exception("Retained expired device trust or sent an expired session");
+            scenario = "renew";
+            using var renewed = NewClient();
+            renewed.UseTrustedCookie(trusted);
+            await renewed.LoginWithPassword(username, password, _ => throw new Exception("Unexpected second code"), default);
+            if (attempts != 2 || verifications != 1 || renewed.UserId != "usr_verified" ||
+                renewed.Session != "renewed-session" || renewed.TrustedCookie?.Value != "updated-device")
+                throw new Exception("Remembered-device sign-in failed to rotate both cookies");
+
+            using var active = NewClient();
+            await active.Restore("local-session", default);
+            foreach (var expected in new[] { "domain-session", "host-session" })
+            {
+                await active.Send("auth");
+                if (active.Session != expected || active.AuthCookie is not { Expires: not null, Expired: false })
+                    throw new Exception("Lost session rotation or expiry across cookie scopes");
+            }
+            if (active.TakeSessionCheck()) throw new Exception("Successful rotation triggered a session check");
+            try
+            {
+                await active.Send("auth");
+                throw new Exception("Failed to report the rejected API call");
+            }
+            catch (ApiError ex) when (ex.Status == 401) { }
+            if (active.Session.Length != 0 || !active.TakeSessionCheck() || active.TakeSessionCheck())
+                throw new Exception("Session deletion should request exactly one check and leave no stale cookie");
+            Console.WriteLine("Passed remembered-device login, cookie scope changes, expiry and session rejection");
+
             var other = Directory.CreateTempSubdirectory("VRCX-wrong-login-");
             try
             {

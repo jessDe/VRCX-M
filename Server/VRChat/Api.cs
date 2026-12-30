@@ -6,9 +6,10 @@ using System.Text.Json.Nodes;
 
 namespace VRCX.Server.VRChat;
 
-internal sealed class ApiError(int status, string message) : Exception(message)
+internal sealed class ApiError(int status, string message, bool needsCode = false) : Exception(message)
 {
     internal int Status { get; } = status;
+    internal bool NeedsCode { get; } = needsCode;
 }
 
 internal static class Fields
@@ -47,23 +48,35 @@ internal sealed record DeviceCode(string Secret, string Code, DateTimeOffset Exp
 
 internal enum LoginFactor { Email, Authenticator }
 
+internal sealed record SavedCookie(string Value, DateTimeOffset? Expires = null, string Path = "/")
+{
+    internal bool Expired => Expires <= DateTimeOffset.UtcNow;
+    public override string ToString() => "[private cookie]";
+}
+
 internal sealed class Api : IDisposable
 {
     internal static readonly Uri Root = new("https://api.vrchat.cloud/api/1/");
+    private static readonly Uri LoginUri = new(Root, "auth/user");
     internal const string Agent = "VRCX-Server/1.1.0 (https://github.com/jessDe/VRCX-M)";
     private readonly HttpClient http;
     private readonly CookieContainer cookies;
+    private volatile CookieContainer auth = new(), trusted = new();
     private string? approvedAccount;
     private long retryAfter;
+    private int checkSession;
     internal JsonObject Me { get; private set; } = new();
     internal string UserId => Me.Text("id");
-    internal string Session => cookies.GetCookies(new Uri(Root, "auth/user"))["auth"]?.Value ?? "";
+    internal string Session => auth.GetCookies(LoginUri)["auth"]?.Value ?? "";
+    internal SavedCookie? AuthCookie => ReadCookie(auth, "auth");
+    internal SavedCookie? TrustedCookie => ReadCookie(trusted, "twoFactorAuth");
+    internal DateTimeOffset RetryAfter => new(Interlocked.Read(ref retryAfter), TimeSpan.Zero);
+    internal bool TakeSessionCheck() => Interlocked.Exchange(ref checkSession, 0) != 0;
+    internal void RequestSessionCheck() => Interlocked.Exchange(ref checkSession, 1);
 
-    // Keep approval, profile verification and subsequent requests on the same
-    // managed cookie jar, isolated from the browser used to authorize the device.
     internal static SocketsHttpHandler CreateTransport() => new()
     {
-        UseCookies = true, AllowAutoRedirect = false,
+        AllowAutoRedirect = false,
         AutomaticDecompression = DecompressionMethods.All,
         PooledConnectionLifetime = TimeSpan.FromMinutes(5)
     };
@@ -73,6 +86,8 @@ internal sealed class Api : IDisposable
 
     internal Api(HttpMessageHandler transport, CookieContainer cookieJar)
     {
+        // Handle cookies below so a remembered device is used only for password login.
+        if (transport is SocketsHttpHandler handler) handler.UseCookies = false;
         cookies = cookieJar;
         http = new HttpClient(transport)
         {
@@ -80,6 +95,57 @@ internal sealed class Api : IDisposable
         };
         http.DefaultRequestHeaders.UserAgent.ParseAdd(Agent);
         http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+    }
+
+    private static SavedCookie? ReadCookie(CookieContainer jar, string name)
+    {
+        var cookie = jar.GetCookies(LoginUri)[name];
+        if (cookie == null || cookie.Value.Length == 0) return null;
+        return new(cookie.Value, cookie.Expires == DateTime.MinValue ? null : cookie.Expires.ToUniversalTime(), cookie.Path);
+    }
+
+    private static CookieContainer RestoreCookie(string name, SavedCookie saved)
+    {
+        var jar = new CookieContainer();
+        if (!saved.Expired && !string.IsNullOrEmpty(saved.Value))
+            jar.Add(LoginUri, new Cookie(name, saved.Value, saved.Path)
+            {
+                Secure = true, Expires = saved.Expires?.UtcDateTime ?? DateTime.MinValue
+            });
+        return jar;
+    }
+
+    internal void UseTrustedCookie(SavedCookie cookie) => trusted = RestoreCookie("twoFactorAuth", cookie);
+
+    private void AcceptCookies(Uri origin, HttpResponseMessage response, CookieContainer sentAuth, CookieContainer sentTrust)
+    {
+        if (!response.Headers.TryGetValues("Set-Cookie", out var headers)) return;
+        CookieContainer? nextAuth = null, nextTrust = null;
+        // Split combined headers before assigning a jar. A second cookie must
+        // never ride along in the first cookie's scope.
+        foreach (var header in Microsoft.Net.Http.Headers.SetCookieHeaderValue.ParseList(headers.ToList()))
+        {
+            var name = header.Name.Value;
+            try
+            {
+                // Replace a credential as one unit. VRChat can change its scope
+                // from host-only to .vrchat.cloud or clear it with Max-Age=0.
+                // Keeping both scopes in the same jar could send stale duplicates.
+                if (name is "auth" or "twoFactorAuth")
+                {
+                    var replacement = new CookieContainer();
+                    replacement.SetCookies(origin, header.ToString());
+                    if (name == "auth") nextAuth = replacement;
+                    else nextTrust = replacement;
+                }
+                else cookies.SetCookies(origin, header.ToString());
+            }
+            catch (CookieException) { } // Ignore invalid upstream cookies without logging their values.
+        }
+        // A late 401 from another request using the previous session must
+        // not erase cookies rotated while that request was in flight.
+        if (nextAuth != null) Interlocked.CompareExchange(ref auth, nextAuth, sentAuth);
+        if (nextTrust != null) Interlocked.CompareExchange(ref trusted, nextTrust, sentTrust);
     }
 
     internal static string Id(string value)
@@ -96,9 +162,19 @@ internal sealed class Api : IDisposable
     {
         if (request.RequestUri == null || !Root.IsBaseOf(request.RequestUri) || request.RequestUri.UserInfo.Length != 0)
             throw new InvalidOperationException();
-        if (DateTime.UtcNow.Ticks < Interlocked.Read(ref retryAfter))
+        if (DateTimeOffset.UtcNow < RetryAfter)
             throw new ApiError(429, "VRChat is limiting requests. Try again shortly.");
+        var uri = request.RequestUri;
+        var login = uri == LoginUri && request.Headers.Authorization?.Scheme == "Basic";
+        var sentAuth = auth;
+        var sentTrust = trusted;
+        var header = string.Join("; ", new[] { (login ? sentTrust : sentAuth).GetCookieHeader(uri),
+            cookies.GetCookieHeader(uri) }.Where(s => s.Length > 0));
+        if (header.Length > 0) request.Headers.Add("Cookie", header);
         var response = await http.SendAsync(request, ct).ConfigureAwait(false);
+        AcceptCookies(uri, response, sentAuth, sentTrust);
+        if (response.StatusCode == HttpStatusCode.Unauthorized && UserId.Length > 0)
+            RequestSessionCheck();
         if ((int)response.StatusCode == 429) Interlocked.Exchange(ref retryAfter, (response.Headers.RetryAfter?.Date ??
             DateTimeOffset.UtcNow.Add(response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(1))).UtcTicks);
         return response;
@@ -164,7 +240,7 @@ internal sealed class Api : IDisposable
 
         var factor = factors.Any(x => x?.ToString() == "emailOtp") ? LoginFactor.Email
             : factors.Any(x => x?.ToString() == "totp") ? LoginFactor.Authenticator
-            : throw new ApiError(401, "This account needs another verification method. Run login-device.");
+            : throw new ApiError(401, "This account needs another verification method. Run login-device.", needsCode: true);
         ct.ThrowIfCancellationRequested();
         var code = readCode(factor).Trim();
         if (code.Length != 6 || !code.All(char.IsAsciiDigit))
@@ -211,9 +287,12 @@ internal sealed class Api : IDisposable
         return true;
     }
 
-    internal async Task Restore(string token, CancellationToken ct)
+    internal Task Restore(string token, CancellationToken ct) => Restore(new SavedCookie(token), ct);
+
+    internal async Task Restore(SavedCookie cookie, CancellationToken ct)
     {
-        cookies.Add(Root, new Cookie("auth", token, "/") { Secure = true });
+        auth = RestoreCookie("auth", cookie);
+        if (Session.Length == 0) throw new ApiError(401, "The saved VRChat session is missing or expired.");
         await RefreshMe(ct);
     }
 
@@ -222,8 +301,10 @@ internal sealed class Api : IDisposable
 
     private void SetUser(JsonObject user)
     {
-        if (user.Text("id").Length == 0 || user["requiresTwoFactorAuth"] is JsonArray { Count: > 0 })
-            throw new ApiError(401, "VRChat did not return a signed-in profile. Please sign in again.");
+        if (user["requiresTwoFactorAuth"] is JsonArray { Count: > 0 })
+            throw new ApiError(401, "VRChat requires a new one-time code. Run login again.", needsCode: true);
+        if (user.Text("id").Length == 0)
+            throw new ApiError(502, "VRChat did not return a valid profile.");
         if (Session.Length == 0)
             throw new ApiError(401, "VRChat cleared the session during account verification. Please sign in again.");
         Me = user;

@@ -12,29 +12,46 @@ internal sealed class Tracker(State state)
     internal readonly ProfileFeed Profiles = new(state);
     internal readonly PresenceFeed Presence = new(state);
     internal bool RecordingFeed => Status == "connected" && Profiles.Status == "running";
-    private const string Session = "tracking.session";
+    private readonly SessionStore sessions = new(state);
+    internal Func<Api> CreateApi { get; init; } = () => new Api();
+    internal volatile string RenewalStatus = "off";
 
-    internal static async Task Login(State state, bool useDevice, CancellationToken ct)
+    internal static async Task Login(State state, bool useDevice, CancellationToken ct, bool remember = false)
     {
-        if (state.Read(Session) != null)
+        var saved = new SessionStore(state).Read();
+        if (saved is { Paused: false } && !(remember && saved.Remembered == null))
             throw new InvalidDataException("A tracking session is already saved. Check status or run logout before signing in again.");
         using var api = new Api();
+        Credentials? credentials = null;
         if (useDevice) await LoginWithDevice(api, ct);
-        else await LoginPrompt.SignIn(api, ct);
-        await SaveLogin(state, api, ct);
+        else credentials = await LoginPrompt.SignIn(api, remember, ct);
+        await SaveLogin(state, api, ct, credentials, saved);
         Console.WriteLine("Tracking authorized. Check status in a few seconds.");
     }
 
-    internal static async Task SaveLogin(State state, Api api, CancellationToken ct)
+    internal static async Task SaveLogin(State state, Api api, CancellationToken ct,
+        Credentials? credentials = null, SavedSession? expected = null)
     {
         ct.ThrowIfCancellationRequested();
-        if (api.UserId != state.Account || api.Session.Length == 0)
+        if (api.UserId != state.Account || api.AuthCookie is not { } auth)
         {
-            try { await api.Send("logout", "PUT", ct: ct); }
-            catch (Exception) when (!ct.IsCancellationRequested) { }
+            await Revoke(api, ct);
             throw new InvalidDataException("The signed-in account does not match VRCX_ACCOUNT. No session was saved.");
         }
-        state.Save(Session, api.Session, overwrite: false);
+        var store = new SessionStore(state);
+        var session = new SavedSession(auth, credentials == null ? null : api.TrustedCookie,
+            credentials == null ? null : store.Protect(credentials));
+        if (!store.Replace(expected, session))
+        {
+            await Revoke(api, ct);
+            throw new InvalidDataException("The tracking session changed. Check status before trying again.");
+        }
+    }
+
+    internal static async Task Revoke(Api api, CancellationToken ct)
+    {
+        try { await api.Send("logout", "PUT", ct: ct); }
+        catch (Exception) when (!ct.IsCancellationRequested) { }
     }
 
     private static async Task LoginWithDevice(Api api, CancellationToken ct)
@@ -62,13 +79,12 @@ internal sealed class Tracker(State state)
 
     internal static async Task Logout(State state, CancellationToken ct)
     {
-        var cookie = state.Read(Session);
-        File.Delete(state.FilePath(Session));
-        if (cookie == null) return;
+        var saved = new SessionStore(state).Remove();
+        if (saved == null) return;
         using var api = new Api();
         try
         {
-            await api.Restore(cookie, ct);
+            await api.Restore(saved.Auth, ct);
             await api.Send("logout", "PUT", ct: ct);
         }
         catch (ApiError ex) when (ex.Status == 401) { }
@@ -77,21 +93,61 @@ internal sealed class Tracker(State state)
 
     internal async Task Run(CancellationToken ct)
     {
+        var recovery = new SessionRecovery(state, sessions);
+        SavedSession? pending = null;
+        var retry = DateTimeOffset.MinValue;
         while (!ct.IsCancellationRequested)
         {
-            var cookie = state.Read(Session);
-            if (cookie == null)
+            SavedSession? saved;
+            try
             {
-                Status = "waiting for login";
+                saved = sessions.Read();
+            }
+            catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidDataException or IOException)
+            {
+                Status = "cannot read saved session, check volume and login";
                 await Task.Delay(3000, ct);
                 continue;
             }
+            RenewalStatus = saved?.Remembered == null ? "off"
+                : saved.Trusted is { Expired: true } ? "device verification expired" : "enabled";
+            if (saved == null || saved.Paused)
+            {
+                Status = saved?.Phase switch
+                {
+                    LoginState.Verification => "new verification required, run login --remember",
+                    LoginState.Credentials => "check credentials, run login --remember",
+                    LoginState.WrongAccount => "account mismatch, check VRCX_ACCOUNT and run login",
+                    LoginState.Expired => "expired, run login or login --remember",
+                    _ => "waiting for login"
+                };
+                await Task.Delay(3000, ct);
+                continue;
+            }
+            if (saved == pending && DateTimeOffset.UtcNow < retry)
+            {
+                await Task.Delay(3000, ct);
+                continue;
+            }
+            if (saved.Phase == LoginState.Renew && saved.RetryAt > DateTimeOffset.UtcNow)
+            {
+                Status = $"automatic sign-in pending, retry after {saved.RetryAt:u}";
+                await Task.Delay(3000, ct);
+                continue;
+            }
+
+            using var api = CreateApi();
             try
             {
-                using var api = new Api();
+                if (saved.Phase == LoginState.Renew)
+                {
+                    Status = "renewing session";
+                    await recovery.Renew(api, saved, ct);
+                    continue;
+                }
                 Status = "connecting";
-                await api.Restore(cookie, ct);
-                if (api.UserId != state.Account) throw new InvalidDataException();
+                saved = await recovery.Check(api, saved, true, ct);
+                if (saved == null || sessions.Read() != saved) continue;
                 state.BeginInstanceSession();
                 using var attachment = Gateway.Attach(api);
                 using var connection = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -108,10 +164,25 @@ internal sealed class Tracker(State state)
                 var profiles = Profiles.Run(api, connection.Token);
                 try
                 {
-                    while (!stream.IsCompleted && !profiles.IsCompleted && state.Read(Session) == cookie)
+                    var nextCheck = DateTime.UtcNow.AddMinutes(15);
+                    var earliest = DateTime.MinValue;
+                    while (sessions.Read() == saved)
                     {
-                        // The socket may remain quiet after the final disconnect.
                         var now = DateTime.UtcNow;
+                        if (ct.IsCancellationRequested)
+                        {
+                            recovery.SaveCookies(api, saved);
+                            break;
+                        }
+                        if (api.Session.Length == 0 || now >= nextCheck || (now >= earliest && api.TakeSessionCheck()))
+                        {
+                            saved = await recovery.Check(api, saved, false, ct);
+                            nextCheck = now.AddMinutes(15);
+                            earliest = now.AddSeconds(30);
+                        }
+                        else saved = recovery.SaveCookies(api, saved);
+                        if (saved == null || stream.IsCompleted || profiles.IsCompleted) break;
+                        // The socket may remain quiet after the final disconnect.
                         Presence.Flush(now);
                         if (Gateway.HasListeners) Gateway.SetInstanceTimes(InstanceTimers.Read(state, now));
                         await Task.WhenAny(stream, profiles, Task.Delay(3000, ct));
@@ -123,13 +194,18 @@ internal sealed class Tracker(State state)
                     try { await Task.WhenAll(stream, profiles); }
                     catch (OperationCanceledException) when (connection.IsCancellationRequested) { }
                 }
-                if (!ct.IsCancellationRequested && state.Read(Session) == cookie)
-                    Status = "session rejected, run logout then login";
+                if (saved == null || ct.IsCancellationRequested || sessions.Read() != saved) continue;
+                Status = "reconnecting";
+                retry = DateTimeOffset.UtcNow.AddSeconds(30);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
-            catch (ApiError ex) when (ex.Status == 401) { Status = "expired, run logout then login"; }
-            catch (Exception) { Status = "unavailable, retrying"; }
-            for (int i = 0; i < 20 && state.Read(Session) == cookie; ++i) await Task.Delay(3000, ct);
+            catch (Exception)
+            {
+                Status = "unavailable, retrying";
+                retry = DateTimeOffset.UtcNow.AddMinutes(1);
+            }
+            pending = saved;
+            if (api.RetryAfter > retry) retry = api.RetryAfter;
         }
     }
 

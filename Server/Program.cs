@@ -38,9 +38,10 @@ try
             return 0;
         case "login":
         case "login-device":
-            if (args.Length != 1) throw new InvalidDataException("Enter credentials only at the interactive prompts.");
+            var remember = args is ["login", "--remember"];
+            if (args.Length != 1 && !remember) throw new InvalidDataException("Use login, login --remember or login-device. Enter credentials only at the interactive prompts.");
             if (!tracking) throw new InvalidDataException("Enable VRCX_TRACKING=true first.");
-            await Tracker.Login(state, action == "login-device", ct);
+            await Tracker.Login(state, action == "login-device", ct, remember);
             return 0;
         case "logout":
             await Tracker.Logout(state, ct);
@@ -51,7 +52,7 @@ try
             if (action == "status") Console.WriteLine(healthy ? state.Read("health") : "Server offline");
             return healthy ? 0 : 1;
         case "serve": break;
-        default: throw new InvalidDataException("Use serve, pair, pair-image, code, rotate, login, login-device, logout, status or health.");
+        default: throw new InvalidDataException("Use serve, pair, pair-image, code, rotate, login [--remember], login-device, logout, status or health.");
     }
     state.Initialize();
     var tracker = new Tracker(state);
@@ -71,7 +72,7 @@ try
         {
             if (listener.IsCompleted) throw new InvalidDataException("Sync listener stopped.");
             if (background.IsFaulted) throw new InvalidDataException("Activity tracker stopped.");
-            var profiles = tracking ? $" Profile tracking: {tracker.Profiles.Status}." : "";
+            var profiles = tracking ? $" Profile tracking: {tracker.Profiles.Status}. Automatic sign-in: {tracker.RenewalStatus}." : "";
             state.Save("health", $"Sync: {server.Status}. VRChat tracking: {tracker.Status}." + profiles);
             await Task.Delay(TimeSpan.FromSeconds(5), ct);
         }

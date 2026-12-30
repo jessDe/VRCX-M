@@ -39,8 +39,9 @@ internal sealed class ApiGateway(State state)
             // upstream field, even when that field looks like a valid tag.
             var secret = current.Session;
             if (secret.Length == 0) return;
-            people = people.Where(p => !p.Location.Contains(secret, StringComparison.Ordinal) &&
-                !p.UserId.Contains(secret, StringComparison.Ordinal)).ToArray();
+            var trusted = current.TrustedCookie?.Value;
+            people = people.Where(p => !ApiRelay.Sensitive(p.Location, secret, trusted) &&
+                !ApiRelay.Sensitive(p.UserId, secret, trusted)).ToArray();
             if (instances != null && instances.SequenceEqual(people)) return;
             instances = people;
             Broadcast(TimerFrame(people));
@@ -86,7 +87,7 @@ internal sealed class ApiGateway(State state)
         lock (gate)
         {
             if (!online || listeners.Count == 0 || current == null) return;
-            if (ApiRelay.Event(raw, current.Session) is { } safe)
+            if (ApiRelay.Event(raw, current.Session, current.TrustedCookie?.Value) is { } safe)
                 Broadcast(new ApiReply(200, safe));
         }
     }
