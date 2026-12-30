@@ -24,7 +24,7 @@ test('Docker mode blocks direct images and shares native requests without changi
     expect(first.src).toBe('data:image/png;base64,AAAA');
 });
 
-test('the mobile scroll buffer expires, isolates WebViews and retries failed Docker requests', async () => {
+test('scrolling reuses images without a timer, isolates WebViews and retries failed requests', async () => {
     const url = 'https://assets.vrchat.com/preview.png';
     const call = vi
         .fn()
@@ -39,11 +39,27 @@ test('the mobile scroll buffer expires, isolates WebViews and retries failed Doc
         expect(await first(url)).toBe('data:image/png;base64,AAAA');
         expect(await second(url)).toBe('data:image/png;base64,BBBB');
         expect(await first(url)).toBe('data:image/png;base64,AAAA');
-        vi.advanceTimersByTime(60000);
-        await expect(first(url)).rejects.toThrow('offline');
-        expect(await first(url)).toBe('data:image/png;base64,CCCC');
+        vi.advanceTimersByTime(86400000);
+        expect(await first(url + '#preview')).toBe('data:image/png;base64,AAAA');
+        await expect(first(url + '?size=512')).rejects.toThrow('offline');
+        expect(await first(url + '?size=512')).toBe('data:image/png;base64,CCCC');
         expect(call).toHaveBeenCalledTimes(4);
     } finally {
         vi.useRealTimers();
     }
+});
+
+test('only a new image that exceeds the scroll budget evicts the least recently used entry', async () => {
+    const data = (size) => 'data:image/png;base64,'.padEnd(size, 'A');
+    const half = 6 * 1024 * 1024;
+    const call = vi.fn(async (_, url) => data(url === 'huge' ? 2 * half + 1 : half));
+    const load = createServerImageLoader(call);
+    await load('a');
+    await load('b');
+    await load('huge');
+    await load('a');
+    await load('c');
+    await load('a');
+    await load('b');
+    expect(call.mock.calls.map(([, url]) => url)).toEqual(['a', 'b', 'huge', 'c', 'b']);
 });

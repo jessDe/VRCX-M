@@ -21,7 +21,10 @@
                     <VrTab />
                 </template>
                 <template #media>
-                    <MediaTab />
+                    <div v-if="mobile" class="flex flex-col py-2">
+                        <ImageCacheSettings />
+                    </div>
+                    <MediaTab v-else />
                 </template>
                 <template #integrations>
                     <IntegrationsTab />
@@ -38,6 +41,7 @@
     import { computed, onBeforeMount } from 'vue';
     import { TabsUnderline } from '@/components/ui/tabs';
     import { useI18n } from 'vue-i18n';
+    import ImageCacheSettings from './components/ImageCacheSettings.vue';
 
     import AdvancedTab from './components/Tabs/AdvancedTab.vue';
     import InterfaceTab from './components/Tabs/InterfaceTab.vue';
@@ -49,6 +53,7 @@
     import VrTab from './components/Tabs/VrTab.vue';
 
     const { t } = useI18n();
+    const mobile = window.vrcxMobile;
     const settingsTabs = computed(() =>
         [
             { value: 'system', label: t('view.settings.category.system') },
@@ -59,7 +64,9 @@
             { value: 'media', label: t('view.settings.category.media') },
             { value: 'integrations', label: t('view.settings.category.integrations') },
             { value: 'advanced', label: t('view.settings.category.advanced') }
-        ].filter(({ value }) => !window.vrcxMobile || ['interface', 'social', 'notifications'].includes(value))
+        ].filter(({ value }) =>
+            !mobile || ['interface', 'social', 'notifications'].includes(value) || (value === 'media' && mobile.serverAccount)
+        )
     );
 
     onBeforeMount(() => {

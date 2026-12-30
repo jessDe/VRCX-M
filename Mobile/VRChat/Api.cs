@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
 using VRCX.Sync;
 
 namespace VRCX.Mobile.VRChat;
@@ -51,6 +52,7 @@ internal sealed class Api : IDisposable
     private static readonly Uri Root = new("https://api.vrchat.cloud/api/1/");
     internal const string Agent = "VRCX-Mobile/1.5.0 (https://github.com/jessDe/VRCX-M)";
     internal Pairing? Server { get; }
+    internal PairedImageCache? Images { get; }
     private readonly HttpClient http;
     private readonly CookieContainer cookies;
     private string? approvedAccount;
@@ -73,6 +75,10 @@ internal sealed class Api : IDisposable
     {
         if (!server.IsServer) throw new InvalidDataException("A Docker pairing is required.");
         Server = server;
+        Images = new(server, () => new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(FileSystem.CacheDirectory, "paired-images.sqlite"), DefaultTimeout = 1
+        }.ToString()), 128 * PairedImageCache.MiB);
     }
 
     // Docker owns the VRChat session. This client has no direct transport to
@@ -109,14 +115,21 @@ internal sealed class Api : IDisposable
 
     internal async Task<(byte[] Data, string Mime)> ServerImage(Uri uri, CancellationToken ct)
     {
-        if (Server == null || !IsImageUrl(uri)) throw new InvalidDataException("Unsupported image address.");
-        // A renderer fragment does not identify a different image on Docker.
-        using var response = await http.GetAsync(uri.GetLeftPart(UriPartial.Query), ct);
+        if (Images == null || UserId.Length == 0 || !IsImageUrl(uri))
+            throw new InvalidDataException("Unsupported image address.");
+        var url = uri.GetLeftPart(UriPartial.Query);
+        var image = await Images.Get(url, () => DownloadImage(url), ct).ConfigureAwait(false);
+        return (image.Bytes!, image.ContentType!);
+    }
+
+    private async Task<ApiReply> DownloadImage(string url)
+    {
+        using var response = await http.GetAsync(url).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         var type = response.Content.Headers.ContentType?.MediaType;
         if (type is not ("image/png" or "image/jpeg" or "image/webp" or "image/gif" or "image/avif"))
             throw new HttpRequestException("Unsupported image format.");
-        return (await response.Content.ReadAsByteArrayAsync(ct), type);
+        return new((int)response.StatusCode, "", type, await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false));
     }
 
     internal Api(SocketsHttpHandler handler) : this(handler, handler.CookieContainer) { }

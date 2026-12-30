@@ -26,6 +26,12 @@ The [device flow](https://next.vrchat.community/reference/create-device-code) ke
 
 ## On your phone
 
+In Docker mode, open **More → Settings → Media → Local image cache** to see how much of the phone's image cache is in use and change its limit. In the native interface, choose **Me → Image cache**. Both interfaces share one limit, which defaults to **128 MiB**. Enter a whole number from 0 to 10,240 MiB. Setting 0 pauses disk caching and keeps existing images.
+
+Lowering the limit keeps existing images until a new image needs space. The phone then removes the least recently used images first. Each version, size and query string has its own entry. Usage counts at least 4 KiB per image and excludes database overhead. Android or iOS may clear the cache and its saved limit under storage pressure.
+
+The image cache is separate from the encrypted library. It stores image bytes and hashed lookup keys in the app's cache directory. Each pairing can only reuse its own images. Missing images still go through Docker.
+
 In Docker mode the server records the Feed and friendship transitions, including during reconnects. The phone can show live notifications and refreshes saved events on sync. It does not start a second recorder during an outage. Direct PC and standalone modes keep local recording. Phone game logs still come from the selected local file or folder.
 
 **Friends** shows your friends and groups. Tap your profile picture in the header to open your profile, or **PC** for the synced library. **Feed**, **Search** and **Notification** are always in the bottom bar. On phones, activity rows put the name and date above the details. Tap the chevron to expand a Feed entry.

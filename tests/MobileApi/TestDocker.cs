@@ -51,7 +51,7 @@ internal static class TestDocker
             await Expect("GET", "auth/user/friends", new(401, "{}"));
             await Expect("GET", "users/usr_alex", new(200, Fixture.Person));
             await Expect("PUT", "users/usr_demo", new(200, Fixture.Account));
-            await Expect("GET", "image/file_demo/1/128?format=png", new(200, "", "image/png", [1, 2, 3]));
+            await Expect("GET", "image/file_demo/1/128?format=png", new(200, "", "image/png", [137, 80, 78, 71, 13, 10, 26, 10]));
             await Expect("GET", "auth/user", new(200, """{"id":"usr_other"}"""));
             await Expect("GET", "auth/user", new(401, "{}"));
             // Even the exact old error text relayed from upstream is not a pairing decision.
@@ -85,7 +85,15 @@ internal static class TestDocker
         if (profile.Text("Item1") != "200") throw new Exception("Renderer failed to use Docker");
         await api.Send("users/usr_demo", "PUT", new() { ["status"] = "active" }, ct);
         var image = await api.ServerImage(new Uri("https://api.vrchat.cloud/api/1/image/file_demo/1/128?format=png#preview"), ct);
-        if (image.Mime != "image/png" || image.Data.Length != 3) throw new Exception("Docker image lost");
+        if (image.Mime != "image/png" || image.Data.Length != 8) throw new Exception("Docker image lost");
+        var repeat = await api.ServerImage(new Uri("https://api.vrchat.cloud/api/1/image/file_demo/1/128?format=png"), ct);
+        if (!repeat.Data.SequenceEqual(image.Data) || repeat.Mime != image.Mime)
+            throw new Exception("Mobile cache lost image or type");
+        using var usage = JsonDocument.Parse((await api.Images!.Settings()).ToJson());
+        if (usage.RootElement.GetProperty("usedBytes").GetInt64() != 4096 ||
+            usage.RootElement.GetProperty("limitMiB").GetInt32() != 128 ||
+            usage.RootElement.GetProperty("maxMiB").GetInt32() != PairedImageCache.MaxLimitMiB)
+            throw new Exception("Mobile settings reported incorrect usage or limits");
         try { await api.RefreshMe(ct); throw new Exception("Accepted mismatched profile"); }
         catch (ApiError ex) when (ex.Status == 401) { }
         var reconnect = new DockerReconnect();

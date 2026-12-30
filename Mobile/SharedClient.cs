@@ -206,6 +206,9 @@ internal sealed partial class MainPage
                     break;
                 case "me": reply["value"] = api.Me.DeepClone(); break;
                 case "serverAccount": reply["value"] = api.Server?.Account; break;
+                case "imageCache" when api.Images != null:
+                    reply["value"] = (await api.Images.Settings(args.Count == 0 ? null : args[0]!.GetValue<int>())).ToJson();
+                    break;
                 case "serverImage":
                 {
                     var uri = new Uri(args[0]!.ToString(), UriKind.Absolute);

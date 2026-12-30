@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using VRCX.Mobile.VRChat;
+using VRCX.Sync;
 
 namespace VRCX.Mobile;
 
@@ -73,9 +74,16 @@ internal sealed partial class MainPage
         profile.Clicked += async (_, _) =>
         {
             if (active == null) return;
-            var action = await DisplayActionSheetAsync(active.Me.Text("displayName"), "Cancel", "Sign out",
-                "My profile", "VRChat status", "PC library", "Use PC interface");
+            string[] actions = active.Images == null
+                ? ["My profile", "VRChat status", "PC library", "Use PC interface"]
+                : ["My profile", "VRChat status", "PC library", "Image cache", "Use PC interface"];
+            var action = await DisplayActionSheetAsync(active.Me.Text("displayName"), "Cancel", "Sign out", actions);
             if (active == null) return;
+            if (action == "Image cache" && active.Images is { } images)
+            {
+                await EditImageCache(images);
+                return;
+            }
             if (action == "Use PC interface")
             {
                 loading?.Cancel();
@@ -123,6 +131,30 @@ internal sealed partial class MainPage
             if (section?.Search.Length == 0) Filter();
             else if (string.IsNullOrEmpty(e.NewTextValue) && query.Length > 0) _ = Load();
         };
+    }
+
+    private async Task EditImageCache(PairedImageCache images)
+    {
+        try
+        {
+            var usage = await images.Settings();
+            if (active?.Images != images) return;
+            var used = usage.UsedBytes is > 0 and < PairedImageCache.MiB
+                ? $"{Math.Ceiling(usage.UsedBytes / 1024d)} KiB"
+                : $"{usage.UsedBytes / (double)PairedImageCache.MiB:F1} MiB";
+            var text = await DisplayPromptAsync("Local image cache",
+                $"{used} stored on this device. Enter a limit in MiB. Use 0 to pause disk caching. " +
+                "Older images are removed only when a new image needs space.",
+                "Save", "Cancel", keyboard: Keyboard.Numeric, initialValue: usage.LimitMiB.ToString());
+            if (text == null || active?.Images != images) return;
+            if (!int.TryParse(text, out var value) || value is < 0 or > PairedImageCache.MaxLimitMiB)
+            {
+                await DisplayAlertAsync("Image cache", $"Enter a whole number from 0 to {PairedImageCache.MaxLimitMiB} MiB.", "OK");
+                return;
+            }
+            await images.Settings(value);
+        }
+        catch (Exception) { await DisplayAlertAsync("Image cache", "Couldn’t access the local cache. Try again.", "OK"); }
     }
 
     private View CreateRow()

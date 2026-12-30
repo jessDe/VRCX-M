@@ -1,17 +1,18 @@
-// Docker owns the persistent cache. Keep a short scroll buffer per WebView
-// so recycled rows, backgrounds and previews can share one bridge transfer.
+// The native client caches bytes on disk. Keep recently used data URLs in
+// this WebView so rows, backgrounds and previews can skip the bridge too.
 export function createServerImageLoader(call) {
     const cache = new Map();
     const pending = new Map();
     let size = 0;
     const maxSize = 12 * 1024 * 1024;
 
-    return function load(url) {
+    return function load(source) {
+        const url = String(source).split('#', 1)[0];
         const cached = cache.get(url);
         if (cached) {
-            if (cached.expires > Date.now()) return Promise.resolve(cached.data);
-            size -= cached.data.length;
             cache.delete(url);
+            cache.set(url, cached);
+            return Promise.resolve(cached);
         }
         if (!pending.has(url)) {
             const task = call('serverImage', url)
@@ -20,10 +21,10 @@ export function createServerImageLoader(call) {
                     if (data.length <= maxSize) {
                         while (size + data.length > maxSize) {
                             const first = cache.keys().next().value;
-                            size -= cache.get(first).data.length;
+                            size -= cache.get(first).length;
                             cache.delete(first);
                         }
-                        cache.set(url, { data, expires: Date.now() + 60000 });
+                        cache.set(url, data);
                         size += data.length;
                     }
                     return data;

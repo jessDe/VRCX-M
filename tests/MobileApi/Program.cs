@@ -154,7 +154,17 @@ foreach (var bad in new[] { "https://sync.example.com", "127.0.0.1", "localhost"
     catch (FormatException) { }
 }
 Check(docker.IsServer && docker.SupportsMerge && !Pairing.Parse(pairingCode).IsServer, "select Docker login with a server pairing");
-await TestDocker.Run();
+try
+{
+    await TestPairedImages.Run(docker, () => new Microsoft.Data.Sqlite.SqliteConnection(
+        $"Data Source={Path.Join(FileSystem.CacheDirectory, "test.sqlite")};Pooling=False"));
+    await TestDocker.Run();
+}
+finally
+{
+    Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+    Directory.Delete(FileSystem.CacheDirectory, true);
+}
 Check(Pairing.Parse(pairingCode).SupportsMerge && !Pairing.Parse(pairingCode.Replace("vrcx2","vrcx1")).SupportsMerge,
     "QR pairing distinguishes library-only and two-way protocols");
 foreach (var bad in new[] { "https://vrchat.com", pairingCode.Replace("usr_demo","../outside"),
@@ -239,6 +249,7 @@ finally
 // Test-only substitutes for the two platform storage APIs, using an isolated folder.
 internal static class FileSystem
 {
+    internal static string CacheDirectory { get; } = Directory.CreateTempSubdirectory("vrcx-images-").FullName;
     internal static string AppDataDirectory { get; } = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
 }
 

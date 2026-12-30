@@ -36,6 +36,15 @@ test('desktop requests preserve optional SQL fields and match out-of-order repli
     expect(await insert).toBe(1);
     expect(await invoke('WebApi', 'GetCookies', [])).toBe('');
     expect(send).toHaveBeenCalledTimes(4);
+    const usage = invoke('AppApiElectron', 'GetImageCacheUsage', []);
+    const change = invoke('AppApiElectron', 'SetImageCacheLimit', [0]);
+    const [read, write] = send.mock.calls.slice(-2).map(([text]) => JSON.parse(text));
+    expect(read).toMatchObject({ method: 'imageCache', args: [] });
+    expect(write).toMatchObject({ method: 'imageCache', args: [0] });
+    reply(read.id, '{"limitMiB":128}');
+    reply(write.id, '{"limitMiB":0}');
+    expect(JSON.parse(await usage).limitMiB).toBe(128);
+    expect(JSON.parse(await change).limitMiB).toBe(0);
     const en = await getLocalizedStrings('en');
     expect(en.language).toBeTruthy();
     expect(await getLocalizedStrings('unavailable')).toEqual(en);

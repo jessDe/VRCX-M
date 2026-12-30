@@ -78,6 +78,8 @@ export function install(call, serverAccount) {
     };
     const app = {
         GetVersion: () => VERSION,
+        GetImageCacheUsage: () => call('imageCache'),
+        SetImageCacheLimit: (limitMiB) => call('imageCache', limitMiB),
         CurrentLanguage: () => navigator.language.split('-')[0],
         CurrentCulture: () => navigator.language,
         GetZoom: () => 1,
