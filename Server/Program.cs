@@ -49,7 +49,12 @@ try
         case "health":
         case "status":
             var healthy = DateTime.UtcNow - File.GetLastWriteTimeUtc(state.FilePath("health")) < TimeSpan.FromSeconds(45);
-            if (action == "status") Console.WriteLine(healthy ? state.Read("health") : "Server offline");
+            if (action == "status")
+            {
+                Console.WriteLine(healthy ? state.Read("health") : "Server offline");
+                if (healthy && tracking)
+                    Console.WriteLine($"2FA cookie: {new SessionStore(state).Read()?.DeviceStatus ?? "not saved"}.");
+            }
             return healthy ? 0 : 1;
         case "serve": break;
         default: throw new InvalidDataException("Use serve, pair, pair-image, code, rotate, login [--remember], login-device, logout, status or health.");

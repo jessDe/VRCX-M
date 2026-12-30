@@ -8,7 +8,7 @@ namespace VRCX.Server;
 internal sealed class SessionRecovery(State state, SessionStore store)
 {
     private static SavedSession Pause(SavedSession saved, LoginState reason) =>
-        new(saved.Auth, Phase: reason);
+        new(saved.Auth, Phase: reason, LoginId: saved.LoginId);
 
     internal async Task<SavedSession?> Check(Api api, SavedSession saved, bool restore, CancellationToken ct)
     {

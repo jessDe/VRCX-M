@@ -130,6 +130,9 @@ internal static class TestRenewal
             var recovery = new SessionRecovery(state, store);
             SavedSession Read() => store.Read() ?? throw new Exception("Missing login state");
             state.Save("tracking.session", "legacy");
+            // login --remember starts before the worker finishes restoring the old
+            // cookie. The worker marks it expired while the user is entering 2FA.
+            var beforePrompt = Read();
             using (var legacy = new Endpoint((_, _) => Reply(401)).Open())
             {
                 if (Read().Auth.Value != "legacy" || await recovery.Check(legacy, Read(), true, default) != null ||
@@ -143,14 +146,16 @@ internal static class TestRenewal
             using (var api = signup.Open())
             {
                 await api.LoginWithPassword(Login.Username, Login.Password, _ => throw new Exception(), default);
-                await Tracker.SaveLogin(state, api, default, Login, Read());
+                await Tracker.SaveLogin(state, api, default, Login, beforePrompt);
             }
             var payload = state.Read("tracking.session")!;
             if (payload.Contains(Login.Username) || payload.Contains(Login.Password) || Read().Remembered == null ||
-                Read().Trusted?.Value != "trusted")
+                Read().Trusted?.Value != "trusted" || Read().DeviceStatus != "saved" || Read().LoginId == Guid.Empty)
                 throw new Exception("Unexpected remembered login storage");
 
             var original = Read();
+            if (store.CompleteLogin(beforePrompt, original) || Read() != original)
+                throw new Exception("Second prompt replaced an already completed sign-in");
             using (var outage = new Endpoint((_, _) => Reply(503)).Open())
             {
                 try { await recovery.Check(outage, original, true, default); }
@@ -230,6 +235,23 @@ internal static class TestRenewal
             });
             if (store.Read() != null || race.Revocations != 1) throw new Exception("Renewal undid a logout");
             Console.WriteLine("Passed opt-in session renewal, restart, 2FA, wrong account, rate limits and logout race");
+
+            var ordinary = new SavedSession(new("ordinary"));
+            if (!store.CompleteLogin(null, ordinary)) throw new Exception("Missing ordinary login");
+            var upgrading = Read();
+            var rotated = upgrading with { Auth = new("rotated") };
+            if (upgrading.DeviceStatus != "not saved" || !store.Replace(upgrading, rotated) ||
+                !store.CompleteLogin(upgrading, original) || Read().Auth != original.Auth)
+                throw new Exception("Rotation interrupted an interactive login upgrade");
+            if ((original with { Trusted = new("stale", DateTimeOffset.UnixEpoch) }).DeviceStatus != "expired")
+                throw new Exception("Expired trust reported as usable");
+            store.Remove();
+            if (store.CompleteLogin(upgrading, original) || store.Read() != null)
+                throw new Exception("Prompt undid a logout");
+            if (!store.CompleteLogin(null, ordinary) || store.CompleteLogin(upgrading, original) ||
+                Read().LoginId == upgrading.LoginId || Read().Auth != ordinary.Auth)
+                throw new Exception("Stale prompt replaced another login");
+            Console.WriteLine("Passed login during startup expiry, cookie rotation, competing prompts and logout");
         }
         finally { dir.Delete(true); }
     }

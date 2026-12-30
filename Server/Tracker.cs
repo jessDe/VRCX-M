@@ -27,6 +27,9 @@ internal sealed class Tracker(State state)
         else credentials = await LoginPrompt.SignIn(api, remember, ct);
         await SaveLogin(state, api, ct, credentials, saved);
         Console.WriteLine("Tracking authorized. Check status in a few seconds.");
+        if (remember)
+            Console.WriteLine(api.TrustedCookie != null ? "2FA cookie: saved." :
+                "2FA cookie: not saved. VRChat may ask for a new code at the next sign-in.");
     }
 
     internal static async Task SaveLogin(State state, Api api, CancellationToken ct,
@@ -41,10 +44,10 @@ internal sealed class Tracker(State state)
         var store = new SessionStore(state);
         var session = new SavedSession(auth, credentials == null ? null : api.TrustedCookie,
             credentials == null ? null : store.Protect(credentials));
-        if (!store.Replace(expected, session))
+        if (!store.CompleteLogin(expected, session))
         {
             await Revoke(api, ct);
-            throw new InvalidDataException("The tracking session changed. Check status before trying again.");
+            throw new InvalidDataException("The saved login changed or was removed during sign-in. Run status before trying again.");
         }
     }
 

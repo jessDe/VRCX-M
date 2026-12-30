@@ -126,6 +126,10 @@ docker compose exec server dotnet VRCX.Server.dll login --remember
 
 Allow a few seconds, then run `docker compose exec server dotnet VRCX.Server.dll status`. Look for `Automatic sign-in: enabled` and `VRChat tracking: connected`. Neither client needs a new pairing for this update.
 
+`2FA cookie: saved` confirms Docker stored VRChat's separate `twoFactorAuth` cookie. Docker sends it with the username and password when it needs a replacement session. VRChat decides whether to accept it. If status shows `not saved` or `expired`, the current session can still work, but VRChat may ask for a new code at the next sign-in.
+
+If an older build reported `The tracking session changed` while you were entering a code and status shows `expired`, rebuild and run `login --remember` again. You can leave the old session and client pairings in place.
+
 - Docker keeps using the current session until it expires or VRChat rejects it. A rejected request triggers a check of the signed-in account. Docker never automatically resends a client action such as sending an invite.
 - When a replacement session is needed, Docker uses the protected username and password and any valid remembered-device cookie issued by VRChat. The six-digit code is never saved. A remembered device can expire or be revoked. If status requests verification or reports rejected credentials, run `login --remember` interactively again. The server pauses automatic sign-in until you do. Temporary network failures and rate limits cause a delayed retry.
 - The protected login and its ASP.NET Core Data Protection keys are stored in the private `vrcx-data` volume. Anyone with the entire volume or a full backup can recover the login. Protect the Docker host and encrypt backups. Credentials stay out of SQLite, pairing codes, sync and client replies.

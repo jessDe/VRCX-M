@@ -12,9 +12,16 @@ internal sealed record Credentials(string Username, string Password)
 }
 
 internal sealed record SavedSession(SavedCookie Auth, SavedCookie? Trusted = null,
-    string? Remembered = null, LoginState Phase = LoginState.Active, DateTimeOffset RetryAt = default)
+    string? Remembered = null, LoginState Phase = LoginState.Active, DateTimeOffset RetryAt = default,
+    Guid LoginId = default)
 {
     internal bool Paused => Phase is not (LoginState.Active or LoginState.Renew);
+    internal string DeviceStatus => Trusted switch
+    {
+        null => "not saved",
+        { Expired: true } => "expired",
+        _ => "saved"
+    };
     public override string ToString() => "[private VRChat session]";
 }
 
@@ -65,6 +72,26 @@ internal sealed class SessionStore(State state)
         using var lease = Lock();
         if (Read() != expected) return false;
         state.Save(Name, JsonSerializer.Serialize(updated));
+        return true;
+    }
+
+    internal bool CompleteLogin(SavedSession? beforePrompt, SavedSession verified)
+    {
+        using var lease = Lock();
+        var current = Read();
+        // The worker can rotate or expire the old session while the operator
+        // enters a code. Only an interactive upgrade of that same login may
+        // accept such a change. Older volumes have no ID, so match their auth.
+        if (current != beforePrompt)
+        {
+            if (verified.Remembered == null ||
+                beforePrompt is not { Phase: LoginState.Active, Remembered: null } ||
+                current is not { Phase: LoginState.Active or LoginState.Expired, Remembered: null } ||
+                current.LoginId != beforePrompt.LoginId ||
+                (current.LoginId == Guid.Empty && current.Auth.Value != beforePrompt.Auth.Value))
+                return false;
+        }
+        state.Save(Name, JsonSerializer.Serialize(verified with { LoginId = Guid.NewGuid() }));
         return true;
     }
 
