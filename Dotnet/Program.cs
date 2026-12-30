@@ -31,6 +31,7 @@ namespace VRCX
 
             BaseDirectory = AppDomain.CurrentDomain.BaseDirectory;
             ConfigLocation = Path.Join(AppDataDirectory, "VRCX.sqlite3");
+            AppApi.InitializeDockerMode();
 
             if (!Directory.Exists(AppDataDirectory))
             {

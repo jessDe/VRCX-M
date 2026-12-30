@@ -21,6 +21,8 @@ internal sealed class DockerSession : IDisposable
     private long receivedAt;
     private volatile bool online;
     private Task? listener;
+    private int checkedNotifications;
+    private static readonly TimeSpan NotificationLifetime = TimeSpan.FromMinutes(10);
 
     internal DockerSession(string code) : this(Pairing.Parse(code), code) { }
 
@@ -64,12 +66,61 @@ internal sealed class DockerSession : IDisposable
 
     internal async Task<ApiReply> Image(string url)
     {
-        var result = await Peer.CallAsync(url, ct: stop.Token).ConfigureAwait(false);
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || !IsVrchat(uri) ||
+            uri.Scheme != Uri.UriSchemeHttps || !uri.IsDefaultPort || uri.UserInfo.Length != 0)
+            throw new InvalidDataException("Invalid VRChat image URL.");
+        // Fragment identifiers are for the renderer. All views should share
+        // the same Docker cache key, including any query string or image size.
+        var result = await Peer.CallAsync(uri.GetLeftPart(UriPartial.Query), ct: stop.Token).ConfigureAwait(false);
         stop.Token.ThrowIfCancellationRequested();
         if (result.Status != 200 || result.Bytes is not { Length: > 0 } ||
             result.ContentType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) != true)
             throw new InvalidDataException("The Docker server did not return an image.");
         return result;
+    }
+
+    // The overlay runs separately, without access to the account session.
+    // Hand it a temporary file, never a remote URL or a reusable cache entry.
+    internal async Task<string> NotificationImage(string url, string folder)
+    {
+        var image = await Image(url).ConfigureAwait(false);
+        var dir = Directory.CreateDirectory(folder);
+        // A crash can interrupt delayed deletion. Sweep only our own expired
+        // files, once on the next notification after starting a session.
+        if (Interlocked.Exchange(ref checkedNotifications, 1) == 0)
+        {
+            var cutoff = DateTime.UtcNow - NotificationLifetime;
+            foreach (var old in dir.EnumerateFiles("*.png"))
+                if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(old.Name), "N", out _) &&
+                    old.LastWriteTimeUtc < cutoff)
+                    RemoveNotification(old.FullName);
+        }
+        var path = Path.Join(dir.FullName, Guid.NewGuid().ToString("N") + ".png");
+        try
+        {
+            await File.WriteAllBytesAsync(path, image.Bytes!, stop.Token).ConfigureAwait(false);
+            stop.Token.ThrowIfCancellationRequested();
+        }
+        catch
+        {
+            RemoveNotification(path);
+            throw;
+        }
+        _ = ExpireNotification(path);
+        return path;
+    }
+
+    private async Task ExpireNotification(string path)
+    {
+        try { await Task.Delay(NotificationLifetime, stop.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) { }
+        RemoveNotification(path);
+    }
+
+    private static void RemoveNotification(string path)
+    {
+        try { File.Delete(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     internal string ReadEvents()

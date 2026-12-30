@@ -22,6 +22,10 @@ public partial class AppApi
     internal static volatile bool DockerOnly;
     private static string DockerMarker => Path.Combine(Program.AppDataDirectory, "server-active.txt");
 
+    // Apply the stored choice before either renderer can request external
+    // media. RestoreDocker will open the session during renderer startup.
+    internal static void InitializeDockerMode() => DockerOnly = File.Exists(DockerMarker);
+
     private static IEnumerable<IPAddress> LanAddresses() =>
         NetworkInterface.GetAllNetworkInterfaces()
             .Where(n => n.OperationalStatus == OperationalStatus.Up)

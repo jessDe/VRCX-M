@@ -84,6 +84,23 @@ internal static class ImageCache
 
     public static async Task<string> GetImage(string url, string fileId, string version)
     {
+        // Desktop toasts and the VR overlay need a file path. In Docker mode
+        // always ask the paired server before displaying a VRChat image, even
+        // when a standalone account left a matching entry in ImageCache.
+        if (AppApi.DockerOnly && Uri.TryCreate(url, UriKind.Absolute, out var uri) && DockerSession.IsVrchat(uri))
+        {
+            if (AppApi.Docker is not { } session) return string.Empty;
+            try
+            {
+                return await session.NotificationImage(url, Path.Join(Program.AppDataDirectory, "NotificationImages"));
+            }
+            catch (Exception ex)
+            {
+                logger.Warn(ex, "Failed to fetch notification image from Docker");
+                return string.Empty;
+            }
+        }
+
         var directoryLocation = Path.Join(cacheLocation, fileId);
         var fileLocation = Path.Join(directoryLocation, $"{version}.png");
 

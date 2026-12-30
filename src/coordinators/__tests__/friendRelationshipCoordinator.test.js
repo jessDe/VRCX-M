@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { dockerAccount, dockerPaused } from '../../services/docker';
+import { setFeedRecorder } from '../../services/feedRecorder';
 
 const mocks = vi.hoisted(() => ({
     userStore: {
@@ -47,11 +49,51 @@ import { handleFriendDelete, updateFriendship } from '../friendRelationshipCoord
 const args = (userId) => ({ params: { userId } });
 
 describe('updateFriendship', () => {
+    afterEach(() => {
+        dockerAccount.value = '';
+        dockerPaused.value = false;
+        setFeedRecorder();
+    });
+
     beforeEach(() => {
         vi.clearAllMocks();
         mocks.userStore.currentUser.id = 'usr_me';
         mocks.rows.length = 0;
         mocks.friendStore.friendLog = new Map([['usr_a', { displayName: 'A', trustLevel: 'User' }]]);
+    });
+
+    test('Docker owns name and trust changes even when its live feed is disconnected', async () => {
+        dockerAccount.value = 'usr_me';
+        dockerPaused.value = true;
+        setFeedRecorder();
+        updateFriendship({ id: 'usr_a', displayName: 'B', $trustLevel: 'Known User' });
+        await Promise.resolve();
+        const latest = { displayName: 'B', trustLevel: 'Known User' };
+        expect(mocks.friendStore.friendLog.get('usr_a')).toMatchObject(latest);
+        expect(mocks.setFriendLogCurrent).toHaveBeenLastCalledWith(expect.objectContaining(latest));
+        expect(mocks.addFriendLogHistory).not.toHaveBeenCalled();
+        expect(mocks.rows).toHaveLength(0);
+        expect(mocks.queueFriendLogNoty).not.toHaveBeenCalled();
+        expect(mocks.addEntry).not.toHaveBeenCalled();
+        expect(mocks.notifyMenu).not.toHaveBeenCalled();
+    });
+
+    test('a different Docker account or a sync-only feed lease does not disable standalone history', async () => {
+        dockerAccount.value = 'usr_other';
+        setFeedRecorder('usr_me', Date.now() + 10000);
+        mocks.addFriendLogHistory.mockResolvedValueOnce(11).mockResolvedValueOnce(12);
+        updateFriendship({ id: 'usr_a', displayName: 'B', $trustLevel: 'Known User' });
+        await Promise.resolve();
+        expect(mocks.rows.map((row) => row.type)).toEqual(['DisplayName', 'TrustLevel']);
+    });
+
+    test('does not publish an in-flight local insert after the account switches to Docker', async () => {
+        mocks.addFriendLogHistory.mockResolvedValueOnce(13);
+        updateFriendship({ id: 'usr_a', displayName: 'B', $trustLevel: 'User' });
+        dockerAccount.value = 'usr_me';
+        await Promise.resolve();
+        expect(mocks.rows).toHaveLength(0);
+        expect(mocks.queueFriendLogNoty).not.toHaveBeenCalled();
     });
 
     test('advances the baseline without publishing duplicate profile changes', async () => {

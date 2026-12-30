@@ -24,6 +24,7 @@ internal static class TestDockerSession
         using var session = new DockerSession(peer, "");
         const string profile = """{"id":"usr_desktop"}""";
         const string url = "https://api.vrchat.cloud/api/1/";
+        const string asset = "https://assets.vrchat.com/badge.png?size=128";
         const string message = """{"type":"friend-online","content":"{}"}""";
         async Task Serve()
         {
@@ -46,7 +47,7 @@ internal static class TestDockerSession
                     await Reply(new ApiReply(200, message, Timers: timers with { Account = "usr_other" }));
                     return;
                 }
-                for (var i = 0; i < 4; i++)
+                for (var i = 0; i < 7; i++)
                 {
                     var call = JsonSerializer.Deserialize(await Protocol.Read(stream, Protocol.MaxCall, ct), SyncJson.Default.ApiCall);
                     await Reply((i, call) switch
@@ -55,6 +56,9 @@ internal static class TestDockerSession
                         (1, { Path: url + "file/test", Method: "GET" }) => new ApiReply(200, "", "image/png", [1, 2, 3]),
                         (2, { Method: "PUT", Body: "AQID", ContentType: "image/png" }) => new ApiReply(200, ""),
                         (3, { Path: url + "auth/user" }) => new ApiReply(200, """{"id":"usr_other"}"""),
+                        (4, { Path: asset, Method: "GET", Body: null }) => new ApiReply(200, "", "image/png", [4, 5]),
+                        (5, { Path: asset }) => new ApiReply(503, "Offline"),
+                        (6, { Path: asset }) => new ApiReply(200, "Not an image", "application/json"),
                         _ => throw new Exception("Unexpected API relay request")
                     });
                 }
@@ -77,6 +81,39 @@ internal static class TestDockerSession
         auth.Headers.Authorization = new("Basic", "synthetic");
         try { await session.Request(auth).WaitAsync(ct); throw new Exception("Forwarded a local login"); }
         catch (InvalidOperationException) { }
+        foreach (var address in new[] { "https://files.vrchat.cloud/icon.png", asset,
+            "https://d348imysud55la.cloudfront.net/icon.png", url + "image/file_test/1/128" })
+            if (!DockerSession.IsVrchat(new Uri(address))) throw new Exception("Missed VRChat image host");
+        foreach (var address in new[] { "https://example.com/image.jpg", "file:///local.png", "data:image/png;base64,AA==",
+            "blob:https://example.com/123", "https://api.vrchat.cloud.example.com/path" })
+            if (DockerSession.IsVrchat(new Uri(address))) throw new Exception("Captured unrelated image");
+        var staging = Directory.CreateTempSubdirectory("VRCX-notification-");
+        try
+        {
+            var old = Path.Join(staging.FullName, Guid.NewGuid().ToString("N") + ".png");
+            File.WriteAllBytes(old, [9]);
+            File.SetLastWriteTimeUtc(old, DateTime.UtcNow.AddHours(-1));
+            using var notifications = new DockerSession(peer, "");
+            var file = await notifications.NotificationImage(asset + "#crop", staging.FullName).WaitAsync(ct);
+            if (File.Exists(old) || !File.ReadAllBytes(file).SequenceEqual(new byte[] { 4, 5 }))
+                throw new Exception("Missing relayed notification image");
+            // Repeat the same URL with the file still present. Neither an outage
+            // nor invalid media may fall back to a local entry or a direct GET.
+            foreach (var address in new[] { asset, asset, "https://example.com/image.png", "http://assets.vrchat.com/asset.png" })
+            {
+                try
+                {
+                    await notifications.NotificationImage(address, staging.FullName).WaitAsync(ct);
+                    throw new Exception("Invalid notification accepted");
+                }
+                catch (InvalidDataException) { }
+            }
+            if (staging.GetFiles().Length != 1) throw new Exception("Stored a failed response");
+            notifications.Dispose();
+            while (File.Exists(file)) await Task.Delay(20, ct);
+            Console.WriteLine("Passed Docker media routing, notification image staging, cleanup and outage handling");
+        }
+        finally { staging.Delete(true); }
         var started = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var receivedTimers = false;
         while (true)
