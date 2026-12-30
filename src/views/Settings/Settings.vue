@@ -64,8 +64,11 @@
             { value: 'media', label: t('view.settings.category.media') },
             { value: 'integrations', label: t('view.settings.category.integrations') },
             { value: 'advanced', label: t('view.settings.category.advanced') }
-        ].filter(({ value }) =>
-            !mobile || ['interface', 'social', 'notifications'].includes(value) || (value === 'media' && mobile.serverAccount)
+        ].filter(
+            ({ value }) =>
+                !mobile ||
+                ['interface', 'social', 'notifications'].includes(value) ||
+                (value === 'media' && mobile.serverAccount)
         )
     );
 

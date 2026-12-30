@@ -37,16 +37,20 @@ async function request(call, serverAccount, options) {
 export function appStorage(call) {
     const params = (key) => ({ '@key': 'pc:' + key });
     return {
-        Get: async (key) => (await call('Execute', 'SELECT value FROM configs WHERE key = @key', params(key)))[0]?.[0] ?? '',
+        Get: async (key) =>
+            (await call('Execute', 'SELECT value FROM configs WHERE key = @key', params(key)))[0]?.[0] ?? '',
         Set: (key, value) =>
             call('ExecuteNonQuery', 'INSERT OR REPLACE INTO configs (key, value) VALUES (@key, @value)', {
                 ...params(key),
                 '@value': String(value)
             }),
         Remove: (key) => call('ExecuteNonQuery', 'DELETE FROM configs WHERE key = @key', params(key)),
-        GetAll: async () => JSON.stringify(Object.fromEntries(
-            await call('Execute', "SELECT substr(key, 4), value FROM configs WHERE key GLOB 'pc:*'", null)
-        )),
+        GetAll: async () =>
+            JSON.stringify(
+                Object.fromEntries(
+                    await call('Execute', "SELECT substr(key, 4), value FROM configs WHERE key GLOB 'pc:*'", null)
+                )
+            ),
         Save: () => {}
     };
 }
@@ -62,20 +66,22 @@ export function install(call, serverAccount) {
         layout: defineAsyncComponent(() => import('./MobileLayout.vue')),
         login: () => import('./Loading.vue')
     };
-    const storage = usesAppScheme ? appStorage(call) : {
-        Get: (key) => localStorage.getItem('pc:' + key) ?? '',
-        Set: (key, value) => localStorage.setItem('pc:' + key, value),
-        Remove: (key) => localStorage.removeItem('pc:' + key),
-        GetAll: () =>
-            JSON.stringify(
-                Object.fromEntries(
-                    Object.keys(localStorage)
-                        .filter((key) => key.startsWith('pc:'))
-                        .map((key) => [key.slice(3), localStorage.getItem(key)])
-                )
-            ),
-        Save: () => {}
-    };
+    const storage = usesAppScheme
+        ? appStorage(call)
+        : {
+              Get: (key) => localStorage.getItem('pc:' + key) ?? '',
+              Set: (key, value) => localStorage.setItem('pc:' + key, value),
+              Remove: (key) => localStorage.removeItem('pc:' + key),
+              GetAll: () =>
+                  JSON.stringify(
+                      Object.fromEntries(
+                          Object.keys(localStorage)
+                              .filter((key) => key.startsWith('pc:'))
+                              .map((key) => [key.slice(3), localStorage.getItem(key)])
+                      )
+                  ),
+              Save: () => {}
+          };
     const app = {
         GetVersion: () => VERSION,
         GetImageCacheUsage: () => call('imageCache'),

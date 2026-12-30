@@ -14,5 +14,6 @@
     <Compile Include="../../Mobile/PhoneStore.cs" />
     <Compile Include="../../Mobile/PairingInput.cs" />
     <Compile Include="../../Sync/*.cs" />
+    <Compile Include="../Shared/TestPairedImages.cs" />
   </ItemGroup>
 </Project>

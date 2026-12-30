@@ -1,8 +1,23 @@
-# VRCX Server
+# VRCX-M build profiles
 
-[Cloudflare Tunnel setup](SERVER.md#cloudflare-tunnel) · [LAN setup](SERVER.md#lan) · [Pairing](SERVER.md#connect-both-clients) · [Optional VRChat tracking](SERVER.md#optional-always-on-tracking)
+Build Docker, PC and Mobile from the same commit on `master`. Choose a **Build** configuration in Rider or run a command from the repository root. Each profile builds its own output. The Docker profile only builds a local image.
 
-This branch runs a headless VRCX sync service. Use the **PC** and **Mobile** branches for the matching clients. The upstream desktop documentation follows.
+| Target | Command | Output |
+| --- | --- | --- |
+| [Docker](SERVER.md) | `npm run profile:docker` | `vrcx-server:local` |
+| [PC](README/MobileSync.md) | `npm run profile:pc` | Windows x64 `build/Cef/VRCX.exe` or the Electron backend in `build/Electron/` on Linux and macOS, with the UI in `build/html/` |
+| [Mobile](Mobile/README.md#build-android) | `npm run profile:mobile` | Debug-signed Android APK in `Mobile/bin/Debug/net10.0-android/` |
+| [Mobile on iOS](Mobile/README.md#unsigned-ipa-for-sideloading) | `npm run profile:mobile:ios` | Unsigned `Mobile/bin/sideload/VRCX-Mobile.ipa` on macOS |
+
+For PC and Mobile use .NET 10 and Node.js 24.15, then run `npm ci` once. Mobile also needs the MAUI workload and SDK for the selected platform. The desktop solution remains independent of MAUI. For a web-only rebuild use `npm run prod` for desktop or `npm run build:mobile` for mobile.
+
+Docker hosts can build directly with `docker build -t vrcx-server:local .` using Linux containers. See [LAN](SERVER.md#lan) or [Cloudflare Tunnel](SERVER.md#cloudflare-tunnel) for deployment. When upgrading, keep the same Compose project and data volume.
+
+## Checks
+
+Run `npm test` for the shared UI. The .NET checks are executable test projects. Run `dotnet run --project` followed by `tests/MobileApi`, `tests/MobileSync`, `tests/SyncMerge` or `Server.Tests`. The [Docker integration check](README/MobileSync.md#test-a-tunnel-locally) uses a disposable server.
+
+## Upstream desktop documentation
 
 <div align="center">
 

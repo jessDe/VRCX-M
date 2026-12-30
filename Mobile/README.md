@@ -1,6 +1,6 @@
 # VRCX Mobile
 
-VRCX Mobile runs the VRCX Vue client in a .NET 10 MAUI host on Android and iOS. The packaged app uses the same `src/app.js`, Pinia stores, router, views, dialogs, styles, translations and database schema as the desktop source in this branch. `src/mobile/` provides touch navigation and the mobile bridge. It runs independently of your PC. Pair with the **PC** branch for optional library sync.
+VRCX Mobile runs the VRCX Vue client in a .NET 10 MAUI host on Android and iOS. The packaged app shares `src/app.js`, Pinia stores, router, views, dialogs, styles, translations and database schema with the desktop client. `src/mobile/` provides touch navigation and the mobile bridge. It runs independently of your PC. Pair with the [desktop client](../README/MobileSync.md) for optional library sync.
 
 ## Sign in
 
@@ -8,9 +8,9 @@ Version 1.4 supports a Docker session as well as standalone operation. With Dock
 
 For a dense or wrapped terminal QR, use **Show server QR** on a paired PC. The scan screen also offers **Open QR image** and **Paste code**. Use only a trusted VRCX pairing code. Keep any saved image private and remove it when finished. A VRChat login QR authorizes a device and cannot pair a sync server.
 
-**Away from home** — Version 1.3 supports a Docker server behind Cloudflare Tunnel. Follow the [Server setup](https://github.com/jessDe/VRCX-M/blob/Server/SERVER.md#cloudflare-tunnel), then scan its new QR. Confirm that the hostname matches your domain. The phone connects over WSS on port 443 and checks the paired server certificate inside that connection. No Cloudflare app is needed. A LAN QR keeps using the local network.
+**Away from home** — Version 1.3 supports a Docker server behind Cloudflare Tunnel. Follow the [Server setup](../SERVER.md#cloudflare-tunnel), then scan its new QR. Confirm that the hostname matches your domain. The phone connects over WSS on port 443 and checks the paired server certificate inside that connection. No Cloudflare app is needed. A LAN QR keeps using the local network.
 
-**From Docker** — Update the **Server** branch on the host. Enable tracking and sign in using `docker compose exec server dotnet VRCX.Server.dll login` if needed. Choose **Scan PC or server QR** and scan the output of `docker compose exec server dotnet VRCX.Server.dll pair` or the PC client's **Show server QR**. Confirm the host and account. If already signed in, scan inside the **PC** library. Treat the pairing QR as an account credential. A paired client can perform actions as your signed-in account. Keep the code private.
+**From Docker** — [Update the Docker service](../SERVER.md#upgrade-to-docker-account-access) on the host. Enable tracking and sign in using `docker compose exec server dotnet VRCX.Server.dll login` if needed. Choose **Scan PC or server QR** and scan the output of `docker compose exec server dotnet VRCX.Server.dll pair` or the PC client's **Show server QR**. Confirm the host and account. If already signed in, scan inside the **PC** library. Treat the pairing QR as an account credential. A paired client can perform actions as your signed-in account. Keep the code private.
 
 Version 1.4.1 reconnects automatically with your saved Docker pairing after a failed startup or an interrupted login. Keep VRCX open or return to it after the server is back. Retries start at 2 seconds and increase to 30 seconds. **Retry now** skips the wait. You can browse **Open PC library** while offline and return to resume retries. If Docker's VRChat session expires, renew it on the host. The phone reconnects on its own. Check whether any interrupted action succeeded before repeating it.
 
@@ -78,25 +78,24 @@ Swipe the category strip for more lists. **Filter loaded records** searches the 
 
 The native live feed keeps up to 200 events in memory. There are no background push alerts.
 
-## Build the shared UI first
+## Build the mobile UI
 
-Use Node.js 24.15 and run the following in the repository root before building with Rider or dotnet. Repeat the second command after changing Vue sources. Vite writes only to the ignored `Mobile/wwwroot` directory. The iPhone packaging script runs the second command itself.
+Use Node.js 24.15 and run `npm ci --ignore-scripts` once at the repository root. Both mobile profiles build the shared UI into the ignored `Mobile/wwwroot` directory. For a UI-only build or before running dotnet directly, use the following command.
 
 ```sh
-npm ci --ignore-scripts
 npm run build:mobile
 ```
 
 ## Build Android
 
-Install the .NET 10 SDK, MAUI Android workload, Android SDK with platform 36, and JDK 21. Run from this directory so the SDK selector in global.json applies.
+Install the .NET 10 SDK, Android SDK with platform 36, and JDK 21. Run these commands from the repository root.
 
 ```sh
 dotnet workload install maui-android
-dotnet build VRCX.Mobile.csproj -f net10.0-android -c Debug -p:TargetFrameworks=net10.0-android
+npm run profile:mobile
 ```
 
-Install the **-Signed.apk** in `bin/Debug/net10.0-android/` on a test device. This is a debug build with the assemblies embedded. For distribution, set your own application ID and configure release signing with your own keystore outside Git.
+Install the **-Signed.apk** in `Mobile/bin/Debug/net10.0-android/` on a test device. This is a debug build with the assemblies embedded. For distribution, set your own application ID and configure release signing with your own keystore outside Git.
 
 ## Build iOS
 
@@ -106,28 +105,27 @@ On a Mac with Xcode 26.5 selected, install .NET SDK 10.0.109 and run these comma
 
 ```sh
 npm ci --ignore-scripts
-cd Mobile
 dotnet workload install maui-ios --version 10.0.109.1
-bash build-ipa.sh
+npm run profile:mobile:ios
 ```
 
 The script checks the app bundle, device platform and ARM64 executable before copying the archive to `Mobile/bin/sideload/VRCX-Mobile.ipa`. It also writes a SHA-256 checksum. Import the IPA into a sideloading tool that signs the app for your device. The archive has no Apple provisioning profile or distribution signature.
 
-The **VRCX Mobile iPhone IPA** workflow runs on a GitHub-hosted Mac when its workflow file or the packaging script changes on the `Mobile` branch. Enable Actions on your fork before pushing. Download the **VRCX-Mobile-unsigned** artifact from the successful run and unzip the outer artifact once. Keep the IPA itself intact.
+The **VRCX Mobile iPhone IPA** workflow runs on a GitHub-hosted Mac when the mobile project file, packaging script, SDK selection or workflow changes on `master`. You can also run it manually for source-only updates. Download the **VRCX-Mobile-unsigned** artifact from the successful run and unzip the outer artifact once. Keep the IPA itself intact.
 
 ### Simulator and signed archives
 
-Use a Mac with a compatible Xcode installation and .NET 10 SDK. On Apple silicon, build the iOS simulator app with
+Use a Mac with a compatible Xcode installation and .NET 10 SDK. Run `npm run build:mobile` from the repository root before using dotnet directly. On Apple silicon, build the iOS simulator app with
 
 ```sh
 dotnet workload install maui-ios
-dotnet build VRCX.Mobile.csproj -f net10.0-ios -c Debug -p:TargetFrameworks=net10.0-ios -p:RuntimeIdentifier=iossimulator-arm64
+dotnet build Mobile/VRCX.Mobile.csproj -f net10.0-ios -c Debug -p:TargetFrameworks=net10.0-ios -p:RuntimeIdentifier=iossimulator-arm64
 ```
 
 For an iPhone, set a unique ApplicationId in the project and configure your Apple signing identity and provisioning profile on the Mac. With signing configured, archive with
 
 ```sh
-dotnet publish VRCX.Mobile.csproj -f net10.0-ios -c Release -p:TargetFrameworks=net10.0-ios -p:RuntimeIdentifier=ios-arm64 -p:ArchiveOnBuild=true
+dotnet publish Mobile/VRCX.Mobile.csproj -f net10.0-ios -c Release -p:TargetFrameworks=net10.0-ios -p:RuntimeIdentifier=ios-arm64 -p:ArchiveOnBuild=true
 ```
 
 Allow local network access when prompted. A Windows-only iOS compilation checks managed code but cannot produce the signed app.
@@ -136,7 +134,7 @@ Allow local network access when prompted. A Windows-only iOS compilation checks 
 
 Open **PC** while signed in, or **Open PC library** from the welcome screen without signing in. The signed-in app checks the VRChat user ID before using the paired library. The signed-out library remains accessible to anyone who can unlock this device.
 
-1. On a trusted Wi-Fi network, open the PC branch of VRCX and sign in. In **Settings → Integrations → Mobile sync**, choose the PC's private IPv4 address and click **Start sync**. Permit TCP 47853 on that private network if necessary.
+1. On a trusted Wi-Fi network, open the PC client and sign in. In **Settings → Integrations → Mobile sync**, choose the PC's private IPv4 address and click **Start sync**. Permit TCP 47853 on that private network if necessary.
 2. Tap **Scan PC or server QR** to pair. For a replacement, open the PC library's **PC** button first. Pasting remains available. Keep the code secret. Anyone with the code on this network can read and add records while sync is running.
 3. Browse and search people, favorite groups, worlds, avatars, local memos and the most recent 200 visits and friend events. Scroll the filter bar sideways to see every category. Cached VRChat notes and activity are read-only. Local favorites, visits and memos are shared across accounts in the same PC database.
 4. Tap a record in the library or **PC memo** on a live person, world or avatar. Clear the text to delete it. Saving queues the edit. The library syncs on opening and every two minutes while visible. Automatic sync also runs on the signed-in main screen for the matching account. Tap **Sync** for an immediate exchange. The queue holds 50 edits of up to 4,096 characters each. Use **Pending** to resolve changes made on both devices.
@@ -154,4 +152,4 @@ The mobile library and pairing code are encrypted together with a device-protect
 
 ## Offline checks
 
-Run `dotnet run --project tests/MobileApi` from the repository root. This tests login, session restore and expiry, requests, data mapping, feed parsing, rate limiting, account checks and the encrypted library with an offline HTTP fixture and temporary storage. The production app does not include that fixture. The PC branch has a separate loopback integration test under `tests/MobileSync`.
+Run `dotnet run --project tests/MobileApi` from the repository root. This tests login, session restore and expiry, requests, data mapping, feed parsing, rate limiting, account checks and the encrypted library with an offline HTTP fixture and temporary storage. The production app does not include that fixture. The desktop client has a separate loopback integration test under `tests/MobileSync`.

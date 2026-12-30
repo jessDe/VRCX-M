@@ -1,11 +1,12 @@
 name: VRCX Mobile iPhone IPA
 on:
   push:
-    branches: [Mobile]
+    branches: [master]
     paths:
       - '.github/workflows/mobile-ipa.yml'
       - 'Mobile/build-ipa.sh'
       - 'Mobile/VRCX.Mobile.csproj'
+      - 'global.json'
   workflow_dispatch:
     inputs:
       runner:

@@ -19,6 +19,11 @@ vi.mock('../queries', () => ({ queryClient: {} }));
 vi.mock('../App.vue', () => ({ default: {} }));
 vi.mock('@tanstack/vue-query', () => ({ VueQueryPlugin: {} }));
 
+async function startApp() {
+    const { appReady } = await import('../app.js');
+    return appReady;
+}
+
 beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
@@ -39,7 +44,7 @@ test('a failed config read before Pinia shows database recovery advice without t
     vi.stubGlobal('SQLite', { Execute: vi.fn().mockRejectedValue(error) });
     initPlugins.mockImplementationOnce(() => configRepository.getString('lastUserLoggedIn'));
 
-    await (await import('../app.js')).appReady;
+    await startApp();
 
     expect(useModalStore).not.toHaveBeenCalled();
     expect(mount).not.toHaveBeenCalled();
@@ -63,7 +68,7 @@ test('a late plugin rejection gives a safe retry without rerunning setup in plac
     const reload = vi.fn();
     vi.stubGlobal('location', { reload });
     initSentry.mockRejectedValueOnce(new Error('private value'));
-    await (await import('../app.js')).appReady;
+    await startApp();
 
     expect(mount).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain('VRCX could not start');
@@ -79,13 +84,13 @@ test('a synchronous mount failure replaces the partial interface', async () => {
         document.getElementById('root').textContent = 'partial';
         throw new Error('render failed');
     });
-    await (await import('../app.js')).appReady;
+    await startApp();
     expect(document.body.textContent).not.toContain('partial');
     expect(document.querySelector('button').textContent).toBe('Retry startup');
 });
 
 test('normal startup mounts once without a recovery screen', async () => {
-    await (await import('../app.js')).appReady;
+    await startApp();
     expect(mount).toHaveBeenCalledWith('#root');
     expect(mount).toHaveBeenCalledOnce();
     expect(document.querySelector('[role="alert"]')).toBeNull();
@@ -94,6 +99,6 @@ test('normal startup mounts once without a recovery screen', async () => {
 test('the mobile host receives startup failures for its own recovery screen', async () => {
     window.vrcxMobile = {};
     initPlugins.mockRejectedValueOnce(new Error('bridge unavailable'));
-    await expect((await import('../app.js')).appReady).rejects.toThrow('bridge unavailable');
+    await expect(startApp()).rejects.toThrow('bridge unavailable');
     expect(document.querySelector('button')).toBeNull();
 });

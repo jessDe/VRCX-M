@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Sync/*.cs" />
+    <Compile Include="../Shared/TestPairedImages.cs" />
     <Compile Include="../../Dotnet/MobileSync/*.cs" />
     <None Include="../../src/services/database/index.js" Link="schema.js" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="System.Data.SQLite" Version="2.0.4" />

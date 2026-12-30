@@ -917,7 +917,8 @@ export const useAuthStore = defineStore('Auth', () => {
         await database.initUserTables(userStore.currentUser.id);
         advancedSettingsStore.runAvatarAutoCleanup(userStore.currentUser.id);
         watchState.isLoggedIn = true;
-        if (!window.vrcxMobile && (await window.AppApi?.ConnectSyncHub?.('', userStore.currentUser.id))) refreshMobileMemos(true);
+        if (!window.vrcxMobile && (await window.AppApi?.ConnectSyncHub?.('', userStore.currentUser.id)))
+            refreshMobileMemos(true);
         AppApi.CheckGameRunning(); // restore state from hot-reload
 
         activityStore.startFullCacheBuild(userStore.currentUser.id);

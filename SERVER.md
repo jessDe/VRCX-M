@@ -58,7 +58,7 @@ Opening the hostname in a browser should return 404. Only the exact WebSocket ro
 
 ## LAN
 
-Use the Server branch or extract the server source archive. Install Docker with Compose and use Linux containers. Give the Docker host a stable private IPv4 address. Use a separate Compose project and volume for each account.
+Use the repository root on `master` or extract the full source archive. Install Docker with Compose and use Linux containers. Give the Docker host a stable private IPv4 address. Use a separate Compose project and volume for each account.
 
 1. Copy `.env.example` to `.env` next to `compose.yaml`.
 2. Set `VRCX_HOST` to the Docker host's private LAN IPv4, for example `192.168.1.10`. Use the address visible to both clients. Set `VRCX_ACCOUNT` to the full `usr_...` ID in your VRChat profile URL. Set `VRCX_TRACKING=true` to enable optional tracking. Leave it false for sync only.
@@ -82,7 +82,7 @@ docker compose exec -T server dotnet VRCX.Server.dll pair-image > pairing.html
 
 The HTML contains a private account pairing image and works offline. Scan it with VRCX Mobile, then delete the file. Anyone with a copy can access your synced data and control the account. Avoid shared or web-accessible folders and cloud photo backups. Keep this pairing QR separate from the temporary VRChat approval QR printed by `login-device`.
 
-Back up existing databases first. Use matching versions of the **PC** and **Mobile** branches. Avoid opening the same PC database with two VRCX processes.
+Back up existing databases first. Build the [PC, Mobile and Docker profiles](README.md#vrcx-m-build-profiles) from the same commit. Avoid opening the same PC database with two VRCX processes.
 
 - **PC** — Choose **Connect to Docker server** at login, paste the new code and connect. The client remembers the pairing and reconnects on startup. **Show server QR** lets the phone scan from a paired PC. **Sync now** runs an immediate refresh.
 - **Mobile** — Choose **Scan PC or server QR** on the welcome screen. Confirm the server address and account. You can also paste the new code or use **Open QR image**. If already signed in, open the **PC** library to change the pairing. Signing into Docker mode uses the server session without a second VRChat login.
@@ -176,4 +176,4 @@ Changing the tracking flag alone pauses tracking and retains the saved session a
 - To revoke all client codes, run `docker compose exec server dotnet VRCX.Server.dll rotate`, then `docker compose restart server`. Pair clients again. Codes also need to be updated if the LAN address changes. Rotation preserves history and the tracker session.
 - Use `docker compose stop` before backing up the complete volume and `docker compose start` afterwards. A normal restart or image rebuild reuses the data. Avoid `docker compose down -v`, which removes the volume.
 - `docker compose ps` shows health. The health check covers the sync process independently of VRChat availability. Use the status command to check authorization and connection state.
-- Run `dotnet run --project Server.Tests` for offline identity and tracking checks. The PC branch includes a Docker integration check in `tests/MobileSync/ServerCheck.cs` that requires an isolated disposable test server.
+- Run `dotnet run --project Server.Tests` for offline identity and tracking checks. The [Docker integration check](README/MobileSync.md#test-a-tunnel-locally) uses a disposable test server.

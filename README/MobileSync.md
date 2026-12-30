@@ -4,14 +4,13 @@ In Docker mode the PC uses the server's VRChat session for API requests, profile
 
 After the first database sync, matching Feed observations from the same user within two seconds are treated as one event. An intervening state change starts a new event. Existing history is left intact. Update all connected clients and the server to apply the rule on each device.
 
-Build the desktop app from the **PC** branch using the usual VRCX build process. Build the companion from the **Mobile** branch using its Mobile/README.md. Use matching versions of both apps.
+Use the [PC and Mobile build profiles](../README.md#vrcx-m-build-profiles) from the same checkout. See the [mobile guide](../Mobile/README.md) for platform requirements.
 
 On Windows x64, with .NET 10 and Node.js 24.15 or later installed, run the following from the repository root.
 
 ```powershell
 npm.cmd ci
-npm.cmd run prod
-dotnet build Dotnet/VRCX-Cef.csproj -p:Platform=x64 -c Release
+npm.cmd run profile:pc
 ```
 
 Run `build/Cef/VRCX.exe` with its dependencies and HTML directory in place.
@@ -24,7 +23,7 @@ Previews, notifications and the main window share these local copies across rest
 
 The cache lives in `paired-images.sqlite` in the app data folder. It holds image bytes and hashed lookup keys, stays separate from the synced library and isolates each pairing. Only cache misses require a download from Docker.
 
-Follow [SERVER.md](https://github.com/jessDe/VRCX-M/blob/Server/SERVER.md) to start Docker on a LAN or behind Cloudflare Tunnel. Enable tracking and sign the server into VRChat. From the Compose directory on the Docker host run the following in a private terminal.
+Follow [SERVER.md](../SERVER.md) to start Docker on a LAN or behind Cloudflare Tunnel. Enable tracking and sign the server into VRChat. From the Compose directory on the Docker host run the following in a private terminal.
 
 ```sh
 docker compose exec server dotnet VRCX.Server.dll status
@@ -45,10 +44,11 @@ The PC saves the pairing per account using Windows user protection or a user-onl
 
 ### Test a tunnel locally
 
-For development, build the Server branch as `vrcx-server:test`. Run the following in the PC checkout against a fresh disposable container. The test uses a loopback TLS proxy and a temporary certificate. It never needs a real DNS entry or tunnel token. It checks route restrictions, certificate pinning, authentication, two-way merge and conflicts.
+Build the Docker profile and run this check from the repository root against a fresh disposable container. The test uses a loopback TLS proxy and a temporary certificate. It never needs a real DNS entry or tunnel token. It checks route restrictions, certificate pinning, authentication, two-way merge and conflicts.
 
 ```sh
-docker run --rm -d --name vrcx-test -e VRCX_DOMAIN=sync.example.com -e VRCX_ACCOUNT=usr_22222222-1111-4444-9999-000000000001 -p 127.0.0.1:49183:8080 vrcx-server:test
+npm run profile:docker
+docker run --rm -d --name vrcx-test -e VRCX_DOMAIN=sync.example.com -e VRCX_ACCOUNT=usr_22222222-1111-4444-9999-000000000001 -p 127.0.0.1:49183:8080 vrcx-server:local
 # Wait for the server to start, then pass the test code through stdin.
 docker exec vrcx-test dotnet VRCX.Server.dll code | dotnet run --project tests/MobileSync -- --docker 49183
 docker stop vrcx-test
@@ -73,4 +73,4 @@ Local user, world and avatar memo changes are checked against the text last seen
 
 ## Verification
 
-Run `dotnet run --project tests/MobileSync` from the PC branch. This runs the actual server and phone client over loopback against a temporary SQLite database initialized from the app's schema.
+Run `dotnet run --project tests/MobileSync` from the repository root. This runs the actual server and phone client over loopback against a temporary SQLite database initialized from the app's schema.
