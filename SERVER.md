@@ -96,7 +96,7 @@ History is additive and uses the existing record keys. Most deletions do not pro
 
 ## Shared media cache
 
-In Docker account mode, the server fetches VRChat images on demand. The first request for a photo, avatar, world thumbnail, badge or emoji can fill the cache for both apps. The same applies to supported Ogg media. Clients still receive the bytes to display or play the content. Mobile keeps a short in-memory buffer for scrolling, and desktop notifications may require temporary local files. Standalone mode is unchanged.
+In Docker account mode, the server fetches VRChat images on demand. The first request for a photo, avatar, world thumbnail, badge or emoji can fill the cache for both apps. The same applies to supported Ogg media. Updated clients also keep the images they use locally across restarts. **Settings → Media → Local image cache** shows usage and lets you change each device's limit, which defaults to 128 MiB on mobile and 512 MiB on desktop. Clients only evict the least recently used images when a new one needs room. These limits are independent of the server cache. Standalone mode is unchanged.
 
 The cache uses `/data/media-cache.sqlite` in the existing private volume. Rebuilding the container keeps it. Only a client with account access can request media through a signed-in server. The cache stores media bytes and hashed lookup keys separately from history. It does not store redirect links, live API data, or session credentials. Database sync never copies the cache.
 
