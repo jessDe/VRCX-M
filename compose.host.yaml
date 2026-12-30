@@ -1,0 +1,5 @@
+# Optional override when cloudflared is a native service on this Docker host.
+services:
+  server:
+    ports:
+      - "127.0.0.1:47854:8080/tcp"

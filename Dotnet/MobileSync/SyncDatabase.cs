@@ -1,7 +1,12 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+#if HEADLESS
+using SQLiteConnection = Microsoft.Data.Sqlite.SqliteConnection;
+using SQLiteDataReader = Microsoft.Data.Sqlite.SqliteDataReader;
+#else
 using System.Data.SQLite;
+#endif
 using System.IO;
 using System.Threading;
 
@@ -11,7 +16,11 @@ internal sealed class SyncDatabase(string connectionString, string account)
 {
     internal SQLiteConnection Open()
     {
+#if HEADLESS
+        var db = new SQLiteConnection(connectionString);
+#else
         var db = new SQLiteConnection(connectionString, true);
+#endif
         try { db.Open(); return db; }
         catch { db.Dispose(); throw; }
     }
@@ -20,7 +29,7 @@ internal sealed class SyncDatabase(string connectionString, string account)
     {
         var prefix = DatabaseMerge.Prefix(account);
         using var db = Open();
-        using var transaction = db.BeginTransaction(System.Data.IsolationLevel.ReadCommitted);
+        using var transaction = db.BeginTransaction();
         using var cmd = db.CreateCommand();
         cmd.Transaction = transaction;
         cmd.CommandTimeout = 5;
