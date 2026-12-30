@@ -51,7 +51,7 @@ internal static class TestDocker
             await Expect("GET", "auth/user/friends", new(401, "{}"));
             await Expect("GET", "users/usr_alex", new(200, Fixture.Person));
             await Expect("PUT", "users/usr_demo", new(200, Fixture.Account));
-            await Expect("GET", "image/file_demo/1/128", new(200, "", "image/png", [1, 2, 3]));
+            await Expect("GET", "image/file_demo/1/128?format=png", new(200, "", "image/png", [1, 2, 3]));
             await Expect("GET", "auth/user", new(200, """{"id":"usr_other"}"""));
             await Expect("GET", "auth/user", new(401, "{}"));
             // Even the exact old error text relayed from upstream is not a pairing decision.
@@ -84,7 +84,7 @@ internal static class TestDocker
             ["method"] = "GET" }, ct);
         if (profile.Text("Item1") != "200") throw new Exception("Renderer failed to use Docker");
         await api.Send("users/usr_demo", "PUT", new() { ["status"] = "active" }, ct);
-        var image = await api.ServerImage(new Uri("https://api.vrchat.cloud/api/1/image/file_demo/1/128"), ct);
+        var image = await api.ServerImage(new Uri("https://api.vrchat.cloud/api/1/image/file_demo/1/128?format=png#preview"), ct);
         if (image.Mime != "image/png" || image.Data.Length != 3) throw new Exception("Docker image lost");
         try { await api.RefreshMe(ct); throw new Exception("Accepted mismatched profile"); }
         catch (ApiError ex) when (ex.Status == 401) { }

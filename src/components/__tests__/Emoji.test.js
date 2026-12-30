@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 
 const mocks = vi.hoisted(() => ({
@@ -50,6 +50,10 @@ async function flush() {
 }
 
 describe('Emoji.vue', () => {
+    afterEach(() => {
+        delete window.vrcxMobile;
+    });
+
     beforeEach(() => {
         mocks.emojiTable.length = 0;
         mocks.getCachedEmoji.mockClear();
@@ -80,6 +84,35 @@ describe('Emoji.vue', () => {
         expect(mocks.generateEmojiStyle).toHaveBeenCalled();
         expect(animated.attributes('style')).toContain('background: red;');
         expect(wrapper.find('[data-testid="avatar"]').exists()).toBe(false);
+    });
+
+    it('uses Docker for animated CSS and ignores stale sprite sheets', async () => {
+        const first = 'https://api.vrchat.cloud/api/1/file/file_1/1/file';
+        const second = 'https://api.vrchat.cloud/api/1/file/file_1/2/file';
+        let finish;
+        const serverImage = vi
+            .fn()
+            .mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+            .mockResolvedValueOnce('data:image/png;base64,BBBB')
+            .mockRejectedValueOnce(new Error('offline'));
+        window.vrcxMobile = { serverAccount: 'usr_me', serverImage };
+        mocks.emojiTable.push({ fileId: 'file_1', frames: 4, framesOverTime: 1, loopStyle: 0 });
+        const wrapper = mount(Emoji, { props: { imageUrl: first, size: 64 } });
+        await flush();
+        expect(serverImage).toHaveBeenCalledExactlyOnceWith(first);
+        expect(mocks.generateEmojiStyle).not.toHaveBeenCalled();
+        await wrapper.setProps({ imageUrl: second });
+        await flush();
+        finish('data:image/png;base64,AAAA');
+        await flush();
+        expect(mocks.generateEmojiStyle).toHaveBeenCalledExactlyOnceWith('data:image/png;base64,BBBB', 1, 4, 0, 64);
+        await wrapper.setProps({ imageUrl: first });
+        await flush();
+        expect(mocks.generateEmojiStyle).toHaveBeenCalledTimes(1);
+        await wrapper.setProps({ imageUrl: 'blob:local' });
+        await flush();
+        expect(mocks.generateEmojiStyle).toHaveBeenLastCalledWith('blob:local', 1, 4, 0, 64);
+        expect(serverImage).toHaveBeenCalledTimes(3);
     });
 
     it('falls back to Avatar image when no frames', async () => {

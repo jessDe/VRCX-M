@@ -303,15 +303,27 @@
     }
     useEventListener(window, 'keydown', onKeydown);
 
+    async function previewPng(url) {
+        // The mobile JSON request bridge cannot decode binary responses.
+        let data;
+        if (url.startsWith('data:image/')) {
+            data = url;
+        } else if (window.vrcxMobile?.serverAccount) {
+            data = await window.vrcxMobile.serverImage(url);
+        } else {
+            const response = await webApiService.execute({ url, method: 'GET' });
+            if (response.status === 200) data = response.data;
+        }
+        if (!data?.startsWith('data:image/png')) throw new Error('Unable to load PNG image');
+        return data;
+    }
+
     async function copyImageToClipboard(url) {
         if (!url) return;
         const msg = toast.info(t('message.image.downloading'));
         try {
-            const response = await webApiService.execute({ url, method: 'GET' });
-            if (response.status !== 200 || !String(response.data).startsWith('data:image/png')) {
-                throw new Error(`Error: ${response.data}`);
-            }
-            const blob = await (await fetch(response.data)).blob();
+            const data = await previewPng(url);
+            const blob = await (await fetch(data)).blob();
             await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
             toast.success(t('message.image.copied_to_clipboard'));
         } catch (error) {
@@ -326,13 +338,9 @@
         if (!url) return;
         const msg = toast.info(t('message.image.downloading'));
         try {
-            const response = await webApiService.execute({ url, method: 'GET' });
-            if (response.status !== 200 || !String(response.data).startsWith('data:image/png')) {
-                throw new Error(`Error: ${response.data}`);
-            }
-
+            const data = await previewPng(url);
             const link = document.createElement('a');
-            link.href = response.data;
+            link.href = data;
 
             const fileId = extractFileId(url);
             let name = fileName;

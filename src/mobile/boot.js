@@ -51,11 +51,11 @@ window.startVrcx = async (key) => {
     try {
         const { install } = await import('./platform.js');
         const serverAccount = await call('serverAccount');
+        install(call, serverAccount);
         if (serverAccount) {
             const { installServerImages } = await import('./serverImages.js');
-            installServerImages(call);
+            window.vrcxMobile.serverImage = installServerImages(call);
         }
-        install(call, serverAccount);
         const { appReady } = await import('../app.js');
         await appReady;
     } catch (error) {

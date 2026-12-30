@@ -38,6 +38,7 @@
     import WorldDialog from './WorldDialog/WorldDialog.vue';
     import GroupMemberModerationDialog from './GroupDialog/GroupMemberModerationDialog.vue';
     import GroupRolesDialog from './GroupDialog/GroupRolesDialog.vue';
+    import { useBackgroundImage } from '@/composables/useBackgroundImage';
     import { getReadableProfileThemeColor } from '@/shared/utils/user';
     import { profileBackgrounds } from '@/shared/constants/backgrounds';
 
@@ -209,27 +210,12 @@
         }
     );
 
-    const textureUrl = computed(() => {
+    const background = useBackgroundImage(() => {
+        if (activeType.value !== 'user' || !appearanceSettingsStore.displayVRCProfileBackgrounds) return '';
         const profile = userStore.userDialog.publicProfileRef;
         if (profile?.backgroundType !== 'texture') return '';
         return profileBackgrounds.find((bg) => bg.id === profile.backgroundTextureId)?.url ?? '';
     });
-    const background = ref('');
-    watch(
-        textureUrl,
-        async (url, _, onCleanup) => {
-            if (!url || !window.vrcxMobile?.serverAccount) {
-                background.value = url;
-                return;
-            }
-            background.value = '';
-            let current = true;
-            onCleanup(() => (current = false));
-            const image = await window.vrcxMobile.call('serverImage', url).catch(() => '');
-            if (current) background.value = image;
-        },
-        { immediate: true }
-    );
 
     const dialogStyle = computed(() => {
         if (activeType.value !== 'user' || !appearanceSettingsStore.displayVRCProfileBackgrounds) {

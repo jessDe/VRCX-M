@@ -169,14 +169,16 @@ export function addFriendship(id) {
         });
 }
 
-// A stale client can report a change already imported from another device.
-// Only publish events that were actually inserted. Advance the baseline
-// immediately in updateFriendship, even when SQLite ignores the observation.
+// Docker owns profile history for its account through reconnects. Keep the
+// local baseline current in updateFriendship regardless of who records it.
 async function recordProfileChange(entry) {
     const userStore = useUserStore();
-    const account = userStore.currentUser.id;
+    const account = userStore.currentUser?.id;
+    if (!account || usesDockerSession(account)) {
+        return;
+    }
     const rowId = await database.addFriendLogHistory(entry);
-    if (!rowId || userStore.currentUser?.id !== account) {
+    if (!rowId || userStore.currentUser?.id !== account || usesDockerSession(account)) {
         return;
     }
     entry.rowId = rowId;

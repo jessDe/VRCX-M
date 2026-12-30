@@ -110,7 +110,8 @@ internal sealed class Api : IDisposable
     internal async Task<(byte[] Data, string Mime)> ServerImage(Uri uri, CancellationToken ct)
     {
         if (Server == null || !IsImageUrl(uri)) throw new InvalidDataException("Unsupported image address.");
-        using var response = await http.GetAsync(uri, ct);
+        // A renderer fragment does not identify a different image on Docker.
+        using var response = await http.GetAsync(uri.GetLeftPart(UriPartial.Query), ct);
         response.EnsureSuccessStatusCode();
         var type = response.Content.Headers.ContentType?.MediaType;
         if (type is not ("image/png" or "image/jpeg" or "image/webp" or "image/gif" or "image/avif"))

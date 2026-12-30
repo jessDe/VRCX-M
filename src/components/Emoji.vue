@@ -4,7 +4,9 @@
             v-if="image.frames"
             class="avatar absolute top-0 left-0"
             :style="
-                generateEmojiStyle(imageUrl, image.framesOverTime, image.frames, image.loopStyle, effectiveSize)
+                spriteUrl
+                    ? generateEmojiStyle(spriteUrl, image.framesOverTime, image.frames, image.loopStyle, effectiveSize)
+                    : null
             "></div>
         <Avatar v-else class="rounded w-full h-full">
             <AvatarImage :src="imageUrl" class="object-cover" />
@@ -21,6 +23,7 @@
     import { Image } from 'lucide-vue-next';
 
     import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
+    import { useBackgroundImage } from '../composables/useBackgroundImage';
     import { extractFileId, generateEmojiStyle } from '../shared/utils';
     import { useGalleryStore } from '../stores';
 
@@ -61,6 +64,7 @@
         loopStyle: null,
         versions: []
     });
+    const spriteUrl = useBackgroundImage(() => (image.value.frames ? props.imageUrl : ''));
 
     async function update() {
         const fileId = extractFileId(props.imageUrl);
