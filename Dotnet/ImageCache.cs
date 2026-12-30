@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Http;
 using System.Threading.Tasks;
 using NLog;
+using VRCX.Sync;
 
 namespace VRCX;
 
@@ -55,6 +56,13 @@ internal static class ImageCache
         if (!ImageHosts.Contains(uri.Host))
             throw new ArgumentException("Invalid image host", url);
 
+        if (AppApi.DockerOnly && DockerSession.IsVrchat(uri))
+        {
+            var session = AppApi.Docker ?? throw new InvalidOperationException("Docker is not connected.");
+            var image = await session.Image(url);
+            return new MemoryStream(image.Bytes, writable: false);
+        }
+
         var cookieString = string.Empty;
         if (WebApi.Instance != null &&
             WebApi.Instance.CookieContainer != null &&
@@ -76,6 +84,22 @@ internal static class ImageCache
 
     public static async Task<string> GetImage(string url, string fileId, string version)
     {
+        // Toasts and the overlay need a file path. Use the paired image cache
+        // for Docker, keeping standalone account files separate.
+        if (AppApi.DockerOnly && Uri.TryCreate(url, UriKind.Absolute, out var uri) && DockerSession.IsVrchat(uri))
+        {
+            if (AppApi.Docker is not { } session) return string.Empty;
+            try
+            {
+                return await session.NotificationImage(url, Path.Join(Program.AppDataDirectory, "NotificationImages"));
+            }
+            catch (Exception ex)
+            {
+                logger.Warn(ex, "Failed to fetch notification image from Docker");
+                return string.Empty;
+            }
+        }
+
         var directoryLocation = Path.Join(cacheLocation, fileId);
         var fileLocation = Path.Join(directoryLocation, $"{version}.png");
 

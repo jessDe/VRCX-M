@@ -7,6 +7,8 @@ import Noty from 'noty';
 
 import { runLoginSuccessFlow, runLogoutFlow } from '../coordinators/authCoordinator';
 import { AppDebug } from '../services/appConfig';
+import { refreshMobileMemos } from '../coordinators/mobileSync';
+import { dockerAccount, dockerLoginError, dockerPaused, restoreDocker } from '../services/docker';
 import { authRequest } from '../api';
 import { database } from '../services/database';
 import { escapeTag } from '../shared/utils';
@@ -188,6 +190,10 @@ export const useAuthStore = defineStore('Auth', () => {
             );
             return;
         }
+        if (dockerAccount.value) {
+            if (!dockerPaused.value && !advancedSettingsStore.enablePrimaryPassword) await loginWithDocker();
+            return;
+        }
         if (
             !advancedSettingsStore.enablePrimaryPassword &&
             (await configRepository.getString('lastUserLoggedIn')) !== null
@@ -211,6 +217,42 @@ export const useAuthStore = defineStore('Auth', () => {
             } finally {
                 loginForm.value.loading = false;
             }
+        }
+    }
+
+    async function loginWithDocker(code = '') {
+        if (loginForm.value.loading) return;
+        dockerLoginError.value = '';
+        loginForm.value.loading = true;
+        try {
+            if (code) {
+                const account = await AppApi.SelectDocker(code.trim(), '');
+                if (!account) {
+                    dockerLoginError.value = 'Use the full Docker server pairing code.';
+                    return;
+                }
+                dockerAccount.value = account;
+                dockerPaused.value = false;
+            } else {
+                await restoreDocker(dockerAccount.value, true);
+            }
+            if (!dockerAccount.value || dockerAccount.value === 'unavailable') {
+                dockerLoginError.value = 'The saved pairing is unavailable. Enter the current Docker pairing code.';
+                return;
+            }
+            // Docker owns the session. Do not select a saved user's custom endpoint,
+            // set local cookies or attempt a VRChat device / password login.
+            AppDebug.endpointDomain = AppDebug.endpointDomainVrchat;
+            credentialsToSave.value = null;
+            await authRequest.getConfig();
+            await getCurrentUser();
+        } catch (error) {
+            dockerLoginError.value =
+                error?.status === 403
+                    ? 'This pairing cannot access the VRChat account. Use a fresh Docker pairing code.'
+                    : 'Cannot open the Docker session. Check the pairing and VRChat login on your server.';
+        } finally {
+            loginForm.value.loading = false;
         }
     }
 
@@ -386,6 +428,7 @@ export const useAuthStore = defineStore('Auth', () => {
      * @param user
      */
     async function updateStoredUser(user) {
+        if (dockerAccount.value) return;
         const savedCredentials = await getAllSavedCredentials();
         if (credentialsToSave.value) {
             savedCredentials[user.id] = {
@@ -483,6 +526,7 @@ export const useAuthStore = defineStore('Auth', () => {
      * @param user
      */
     async function relogin(user, { shouldTrackLoginNetworkIssueHint = !attemptingAutoLogin.value } = {}) {
+        if (dockerAccount.value) return loginWithDocker();
         const { loginParams } = user;
         if (user.cookies) {
             await webApiService.setCookies(user.cookies);
@@ -572,6 +616,7 @@ export const useAuthStore = defineStore('Auth', () => {
     }
 
     async function login() {
+        if (dockerAccount.value) return loginWithDocker();
         // TODO: remove/refactor saveCredentials & primaryPassword (security)
         await webApiService.clearCookies();
         if (!loginForm.value.loading) {
@@ -827,6 +872,7 @@ export const useAuthStore = defineStore('Auth', () => {
     }
 
     async function handleAutoLogin() {
+        if (dockerAccount.value) return;
         const canAutoLogin = await vrcxStore.waitForDatabaseInit();
         if (!canAutoLogin) {
             console.warn('Skipping auto-login because database initialization did not complete successfully.');
@@ -871,6 +917,7 @@ export const useAuthStore = defineStore('Auth', () => {
         await database.initUserTables(userStore.currentUser.id);
         advancedSettingsStore.runAvatarAutoCleanup(userStore.currentUser.id);
         watchState.isLoggedIn = true;
+        if (!window.vrcxMobile && (await window.AppApi?.ConnectSyncHub?.('', userStore.currentUser.id))) refreshMobileMemos(true);
         AppApi.CheckGameRunning(); // restore state from hot-reload
 
         activityStore.startFullCacheBuild(userStore.currentUser.id);
@@ -929,6 +976,7 @@ export const useAuthStore = defineStore('Auth', () => {
         migrateStoredUsers,
         checkPrimaryPassword,
         autoLoginAfterMounted,
+        loginWithDocker,
         toggleCustomEndpoint,
         logout,
         relogin,

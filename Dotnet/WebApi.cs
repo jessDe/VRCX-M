@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using NLog;
+using VRCX.Sync;
 using Cookie = System.Net.Cookie;
 using Timer = System.Threading.Timer;
 
@@ -442,6 +443,27 @@ namespace VRCX
                         {
                             request.Headers.TryAddWithoutValidation(key, value);
                         }
+                    }
+                }
+
+                using var requestLifetime = request;
+                if (AppApi.DockerOnly && (DockerSession.IsVrchat(request.RequestUri) ||
+                    options.ContainsKey("dockerVrchat") || options.ContainsKey("uploadFilePUT")))
+                {
+                    // Never forward a local credential, signed PUT URL or arbitrary header.
+                    if (options.ContainsKey("uploadFilePUT") && !System.Text.RegularExpressions.Regex.IsMatch(
+                        url, @"\Ahttps://api\.vrchat\.cloud/api/1/vrcx-upload/[a-fA-F0-9-]{32,36}\z"))
+                        return Tuple.Create(-1, "External file uploads are unavailable while using Docker.");
+                    try
+                    {
+                        var session = AppApi.Docker ?? throw new InvalidOperationException();
+                        var reply = await session.Request(request);
+                        return Tuple.Create(reply.Status, reply.Bytes is not { Length: > 0 } ? reply.Body :
+                            $"data:{reply.ContentType};base64,{Convert.ToBase64String(reply.Bytes)}");
+                    }
+                    catch
+                    {
+                        return Tuple.Create(-1, "Cannot reach the VRChat session on Docker. Check server status and pairing.");
                     }
                 }
 

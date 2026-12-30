@@ -1,3 +1,5 @@
+import { dockerAccount } from './docker';
+
 // Only an authenticated sync may grant the server this role. Never persist it
 // as a user preference. The timestamp is calculated on this device.
 let owner = '';
@@ -9,7 +11,7 @@ export function setFeedRecorder(account = '', until = 0) {
 }
 
 export function usesDockerSession(account) {
-    return !!account && account === window.vrcxMobile?.serverAccount;
+    return !!account && account === (window.vrcxMobile ? window.vrcxMobile.serverAccount : dockerAccount.value);
 }
 
 export function serverRecordsFeed(account) {

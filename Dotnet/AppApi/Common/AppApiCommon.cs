@@ -48,6 +48,9 @@ namespace VRCX
                 uri.Scheme != Uri.UriSchemeHttps)
                 return;
 
+            if (DockerOnly && Sync.DockerSession.IsVrchat(uri))
+                return;
+
             try
             {
                 var psi = new ProcessStartInfo

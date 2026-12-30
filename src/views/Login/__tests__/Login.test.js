@@ -89,6 +89,7 @@ vi.mock('vee-validate', () => ({
 vi.mock('@vee-validate/zod', () => ({ toTypedSchema: vi.fn((s) => s) }));
 
 import Login from '../Login.vue';
+import { dockerAccount, dockerLoginError } from '../../../services/docker';
 import en from '../../../localization/en.json';
 
 const i18n = createI18n({
@@ -172,6 +173,26 @@ describe('Login.vue', () => {
     });
 
     describe('form rendering', () => {
+        test('Docker mode hides local credentials and allows a replacement code after an upgrade', async () => {
+            dockerAccount.value = 'usr_test';
+            dockerLoginError.value = 'This pairing cannot access the VRChat account. Use a fresh Docker pairing code.';
+            const wrapper = mountLogin();
+            try {
+                expect(wrapper.find('#login-form').exists()).toBe(false);
+                expect(wrapper.get('[role=alert]').text()).toContain('fresh Docker pairing code');
+                const field = wrapper.get('#docker-pairing');
+                expect(field.attributes('type')).toBe('password');
+                await field.setValue('new-pairing');
+                expect(wrapper.text()).toContain('Connect to Docker');
+                await wrapper.get('form').trigger('submit');
+                expect(field.element.value).toBe('');
+            } finally {
+                wrapper.unmount();
+                dockerAccount.value = '';
+                dockerLoginError.value = '';
+            }
+        });
+
         test('renders username and password input fields', () => {
             const wrapper = mountLogin();
             const usernameInput = wrapper.find('#login-form-username');

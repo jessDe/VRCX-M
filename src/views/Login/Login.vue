@@ -43,7 +43,53 @@
                     {{ vrcStatusStore.statusText }}
                 </AlertDescription>
             </Alert>
-            <div class="flex flex-col gap-2 sm:flex-row">
+            <section v-if="dockerAccount || dockerForm" class="mx-auto w-full max-w-sm p-4">
+                <h2 class="mb-2 text-center text-lg font-semibold">Connect to VRCX Server</h2>
+                <p class="mb-4 text-sm text-muted-foreground">
+                    Use the VRChat session on your Docker host. This PC will send VRChat requests through that server.
+                </p>
+                <form class="flex flex-col gap-3" @submit.prevent="connectDocker">
+                    <label class="text-sm" for="docker-pairing">Private server pairing code</label>
+                    <input
+                        id="docker-pairing"
+                        v-model.trim="dockerCode"
+                        class="rounded-md border bg-background p-2 text-sm"
+                        type="password"
+                        maxlength="512"
+                        autocomplete="off"
+                        spellcheck="false"
+                        :placeholder="
+                            dockerAccount ? 'Saved pairing · paste to replace' : 'Paste the code from the pair command'
+                        " />
+                    <p v-if="dockerLoginError" role="alert" class="text-sm text-destructive">{{ dockerLoginError }}</p>
+                    <Button type="submit" :disabled="loginForm.loading || (!dockerCode && !dockerAccount)">
+                        {{
+                            loginForm.loading
+                                ? 'Connecting…'
+                                : dockerAccount && !dockerCode
+                                  ? 'Reconnect to Docker'
+                                  : 'Connect to Docker'
+                        }}
+                    </Button>
+                    <Button
+                        v-if="dockerAccount"
+                        variant="outline"
+                        type="button"
+                        :disabled="loginForm.loading"
+                        @click="forgetDocker">
+                        Disconnect and forget
+                    </Button>
+                    <Button
+                        v-else
+                        variant="outline"
+                        type="button"
+                        :disabled="loginForm.loading"
+                        @click="dockerForm = false">
+                        Back to VRChat login
+                    </Button>
+                </form>
+            </section>
+            <div v-else class="flex flex-col gap-2 sm:flex-row">
                 <div class="flex min-w-0 flex-col p-4 sm:flex-1">
                     <h2 class="mb-4 text-center text-lg font-semibold">{{ t('view.login.login') }}</h2>
                     <QrLogin v-model:active="qrActive">
@@ -106,6 +152,13 @@
                             }}</Button>
                         </form>
                     </QrLogin>
+                    <Button
+                        variant="outline"
+                        class="mt-2 w-full"
+                        :disabled="loginForm.loading"
+                        @click="dockerForm = true">
+                        Connect to Docker server
+                    </Button>
                     <Button
                         variant="outline"
                         size="lg"
@@ -224,6 +277,7 @@
     import { openExternalLink } from '../../shared/utils';
 
     import configRepository from '../../services/config';
+    import { dockerAccount, dockerLoginError, dockerPaused } from '../../services/docker';
     import { useUserDisplay } from '../../composables/useUserDisplay';
     import { watchState } from '../../services/watchState';
 
@@ -236,7 +290,25 @@
     const router = useRouter();
     const route = useRoute();
     const { loginForm } = storeToRefs(useAuthStore());
-    const { relogin, deleteSavedLogin, login, getAllSavedCredentials } = useAuthStore();
+    const { relogin, deleteSavedLogin, login, getAllSavedCredentials, loginWithDocker } = useAuthStore();
+    const dockerForm = ref(false);
+    const dockerCode = ref('');
+
+    async function connectDocker() {
+        const code = dockerCode.value;
+        dockerCode.value = '';
+        await loginWithDocker(code);
+    }
+
+    async function forgetDocker() {
+        await configRepository.remove('lastUserLoggedIn');
+        await AppApi.ForgetSyncHub(dockerAccount.value);
+        dockerLoginError.value = '';
+        dockerAccount.value = '';
+        dockerPaused.value = false;
+        dockerForm.value = false;
+        dockerCode.value = '';
+    }
     const { noUpdater, pendingVRCXUpdate } = storeToRefs(useVRCXUpdaterStore());
 
     const appearanceSettingsStore = useAppearanceSettingsStore();

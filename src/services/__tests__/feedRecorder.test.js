@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { serverRecordsFeed, setFeedRecorder } from '../feedRecorder';
+import { dockerAccount } from '../docker';
 import { feed } from '../database/feed';
 import sqliteService from '../sqlite';
 
@@ -7,6 +8,7 @@ vi.mock('../database', () => ({ dbVars: { userId: 'usr_self', userPrefix: 'usrse
 vi.mock('../sqlite', () => ({ default: { execute: vi.fn(), executeInsert: vi.fn().mockResolvedValue(42) } }));
 
 afterEach(() => {
+    dockerAccount.value = '';
     delete window.vrcxMobile;
     setFeedRecorder();
     vi.useRealTimers();
@@ -22,6 +24,14 @@ test('Docker sessions keep recording on the server even after a timeout, without
     const offline = await feed.addOnlineOfflineToDatabase({ ...sample, type: 'Offline' }, Date.now());
     expect(offline).toBeUndefined();
     await feed.addOnlineOfflineToDatabase({ ...sample, type: 'Online' });
+    expect(sqliteService.execute).not.toHaveBeenCalled();
+    expect(sqliteService.executeInsert).not.toHaveBeenCalled();
+});
+
+test('a Docker connection suppresses delayed Offline previews and local inserts', async () => {
+    dockerAccount.value = 'usr_self';
+    const entry = { userId: 'usr_friend', type: 'Offline', created_at: new Date().toISOString() };
+    expect(await feed.addOnlineOfflineToDatabase(entry, Date.now() - 170000)).toBeUndefined();
     expect(sqliteService.execute).not.toHaveBeenCalled();
     expect(sqliteService.executeInsert).not.toHaveBeenCalled();
 });

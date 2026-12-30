@@ -13,6 +13,7 @@ namespace VRCX
         public static SQLite Instance;
         private readonly ReaderWriterLockSlim m_ConnectionLock;
         private SQLiteConnection m_Connection;
+        internal string SyncConnection => m_Connection.ConnectionString;
 
         static SQLite()
         {

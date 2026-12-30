@@ -94,6 +94,11 @@
     <Compile Remove="OverlayWebSocket\**" />
     <Content Remove="DBMerger\**" />
     <Compile Remove="DBMerger\**" />
+    <Compile Include="..\Sync\Protocol.cs" />
+    <Compile Include="..\Sync\SyncClient.cs" />
+    <Compile Include="..\Sync\DownloadMeter.cs" />
+    <Compile Include="..\Sync\PairedImageCache.cs" />
+    <Compile Include="..\Sync\DatabaseMerge.cs" />
   </ItemGroup>
 
   <ItemGroup>

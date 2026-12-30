@@ -10,5 +10,5 @@ export async function refreshMergedData() {
     if (log.sessionsViewMode === 'sessions') await log.loadSessionsSegments();
     else await log.gameLogTableLookup();
     await useFeedStore().feedTableLookup();
-    if (window.vrcxMobile?.serverAccount) await useFriendStore().initFriendLogHistoryTable();
+    if (!window.vrcxMobile || window.vrcxMobile.serverAccount) await useFriendStore().initFriendLogHistoryTable();
 }

@@ -5,6 +5,8 @@ import { useVrcxStore } from './vrcx';
 import { openExternalLink } from '../shared/utils';
 
 import webApiService from '../services/webapi';
+import { watchState } from '../services/watchState';
+import { dockerAccount, dockerPaused } from '../services/docker';
 
 export const useVrcStatusStore = defineStore('VrcStatus', () => {
     const vrcxStore = useVrcxStore();
@@ -42,14 +44,11 @@ export const useVrcStatusStore = defineStore('VrcStatus', () => {
      * @returns {Promise<void>}
      */
     async function getVrcStatus() {
-        if (window.vrcxMobile) return;
-        const response = await webApiService.execute({
-            url: `${vrcStatusApiUrl}/status.json`,
-            method: 'GET',
-            headers: {
-                Referer: 'https://vrcx.app'
-            }
-        });
+        // A new installation can choose Docker on the login screen. Wait until
+        // the connection type is known before making even a public API request.
+        if (window.vrcxMobile || dockerPaused.value || (!watchState.isLoggedIn && !dockerAccount.value)) return;
+        const response = await queryStatus('status');
+        if (!response) return;
         lastTimeFetched.value = Date.now();
         if (response.status !== 200) {
             console.error('Failed to fetch VRChat status', response);
@@ -75,13 +74,8 @@ export const useVrcStatusStore = defineStore('VrcStatus', () => {
      * @returns {Promise<void>}
      */
     async function getVrcStatusSummary() {
-        const response = await webApiService.execute({
-            url: `${vrcStatusApiUrl}/summary.json`,
-            method: 'GET',
-            headers: {
-                Referer: 'https://vrcx.app'
-            }
-        });
+        const response = await queryStatus('summary');
+        if (!response) return;
         if (response.status !== 200) {
             console.error('Failed to fetch VRChat status summary', response);
             return;
@@ -121,6 +115,22 @@ export const useVrcStatusStore = defineStore('VrcStatus', () => {
                 getVrcStatus();
             }
         }, fastPollingInterval.value);
+    }
+
+    async function queryStatus(name) {
+        try {
+            return await webApiService.execute({
+                url: `${vrcStatusApiUrl}/${name}.json`,
+                method: 'GET',
+                headers: { Referer: 'https://vrcx.app' }
+            });
+        } catch {
+            // Docker can be unreachable or waiting for a replacement pairing.
+            // Do not infer a VRChat outage or try the public service directly.
+            lastTimeFetched.value = Date.now();
+            pollingInterval.value = fastPollingInterval.value;
+            return null;
+        }
     }
 
     init();

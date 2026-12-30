@@ -1,6 +1,7 @@
 <template>
     <!--//- Pictures | Screenshot Helper-->
     <div class="flex flex-col gap-10 py-2">
+        <ImageCacheSettings v-if="dockerAccount && !dockerPaused" />
         <SettingsGroup :title="t('view.settings.advanced.advanced.screenshot_helper.header')">
             <template #description>
                 {{ t('view.settings.advanced.advanced.screenshot_helper.description') }}
@@ -126,7 +127,9 @@
     import { useI18n } from 'vue-i18n';
 
     import { useAdvancedSettingsStore } from '@/stores';
+    import { dockerAccount, dockerPaused } from '@/services/docker';
 
+    import ImageCacheSettings from '../ImageCacheSettings.vue';
     import SettingsGroup from '../SettingsGroup.vue';
     import SettingsItem from '../SettingsItem.vue';
 

@@ -12,6 +12,7 @@ import { useUpdateLoopStore } from '../stores/updateLoop';
 import { useUserStore } from '../stores/user';
 import { applyCurrentUser } from './userCoordinator';
 import { watchState } from '../services/watchState';
+import { dockerAccount, dockerPaused } from '../services/docker';
 
 import configRepository from '../services/config';
 import webApiService from '../services/webapi';
@@ -26,6 +27,10 @@ export async function runLogoutFlow() {
     const t = i18n.global.t;
 
     if (watchState.isLoggedIn) {
+        if (dockerAccount.value) {
+            await AppApi.PauseDocker();
+            dockerPaused.value = true;
+        }
         new Noty({
             type: 'success',
             text: t('message.auth.logout_greeting', {
@@ -40,7 +45,7 @@ export async function runLogoutFlow() {
     watchState.isFavoritesLoaded = false;
     notificationStore.setNotificationInitStatus(false);
     await authStore.updateStoredUser(userStore.currentUser);
-    webApiService.clearCookies();
+    if (!dockerAccount.value) webApiService.clearCookies();
     authStore.loginForm.lastUserLoggedIn = '';
     await configRepository.remove('lastUserLoggedIn');
     authStore.setAttemptingAutoLogin(false);

@@ -1,5 +1,6 @@
 // @ts-nocheck
 import InteropApi from '../ipc-electron/interopApi.js';
+import { restoreDocker } from '../services/docker';
 import configRepository from '../services/config.js';
 import vrcxJsonStorage from '../services/jsonStorage.js';
 
@@ -44,8 +45,11 @@ export async function initInteropApi(isVrOverlay = false) {
             window.AppApiVrElectron = InteropApi.AppApiVrElectron;
         }
 
+        // A renderer reload ends the previous account's sharing session.
+        if (!window.vrcxMobile) await AppApi.StopMobileSync();
         await configRepository.init();
         if (!window.vrcxMobile?.usesAppScheme) await migrateLocalStorage();
+        if (!window.vrcxMobile) await restoreDocker(await configRepository.getString('lastUserLoggedIn', ''));
         new vrcxJsonStorage(VRCXStorage);
 
         AppApi.SetUserAgent();

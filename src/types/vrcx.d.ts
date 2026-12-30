@@ -141,6 +141,7 @@ export interface RequestOptions {
 
 export interface WebApiOptions extends RequestOptions {
     url: string;
+    dockerVrchat?: boolean;
 }
 
 export interface TableFilter {

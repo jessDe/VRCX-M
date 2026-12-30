@@ -5,7 +5,8 @@ import { useModalStore } from '../stores';
 // requires binding of SQLite
 class SQLiteService {
     handleSQLiteError(e) {
-        if (typeof e.message === 'string' && !window.isVrOverlay) {
+        // Config reads run before the modal store is available during startup.
+        if (window.$pinia && typeof e?.message === 'string' && !window.isVrOverlay) {
             const modalStore = useModalStore();
             if (e.message.includes('database disk image is malformed')) {
                 modalStore

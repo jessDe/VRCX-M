@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { dockerAccount, dockerPaused } from '../../services/docker';
 import { setFeedRecorder } from '../../services/feedRecorder';
 
 const mocks = vi.hoisted(() => ({
@@ -47,9 +48,16 @@ import { handleFriendDelete, updateFriendship } from '../friendRelationshipCoord
 
 const args = (userId) => ({ params: { userId } });
 
-describe('updateFriendship', () => {
+describe.each(['desktop', 'mobile'])('updateFriendship on %s', (platform) => {
+    function pair(account) {
+        if (platform === 'mobile') window.vrcxMobile = { serverAccount: account };
+        else dockerAccount.value = account;
+    }
+
     afterEach(() => {
         delete window.vrcxMobile;
+        dockerAccount.value = '';
+        dockerPaused.value = false;
         setFeedRecorder();
     });
 
@@ -61,7 +69,8 @@ describe('updateFriendship', () => {
     });
 
     test('Docker owns name and trust changes even when its live feed is disconnected', async () => {
-        window.vrcxMobile = { serverAccount: 'usr_me' };
+        pair('usr_me');
+        dockerPaused.value = true;
         setFeedRecorder();
         updateFriendship({ id: 'usr_a', displayName: 'B', $trustLevel: 'Known User' });
         await Promise.resolve();
@@ -76,7 +85,7 @@ describe('updateFriendship', () => {
     });
 
     test('a different Docker account or a sync-only feed lease does not disable standalone history', async () => {
-        window.vrcxMobile = { serverAccount: 'usr_other' };
+        pair('usr_other');
         setFeedRecorder('usr_me', Date.now() + 10000);
         mocks.addFriendLogHistory.mockResolvedValueOnce(11).mockResolvedValueOnce(12);
         updateFriendship({ id: 'usr_a', displayName: 'B', $trustLevel: 'Known User' });
@@ -87,7 +96,7 @@ describe('updateFriendship', () => {
     test('does not publish an in-flight local insert after the account switches to Docker', async () => {
         mocks.addFriendLogHistory.mockResolvedValueOnce(13);
         updateFriendship({ id: 'usr_a', displayName: 'B', $trustLevel: 'User' });
-        window.vrcxMobile = { serverAccount: 'usr_me' };
+        pair('usr_me');
         await Promise.resolve();
         expect(mocks.rows).toHaveLength(0);
         expect(mocks.queueFriendLogNoty).not.toHaveBeenCalled();

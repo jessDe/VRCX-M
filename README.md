@@ -13,7 +13,7 @@ VRCX is an assistant/companion application for VRChat that provides information 
 
 # Getting Started
 
-On the **Mobile** branch, see [VRCX Mobile for iOS and Android](Mobile/README.md) for VRChat sign-in, mobile features, building and optional PC database sync.
+See [PC sync](README/MobileSync.md) and [VRCX Mobile for iOS and Android](Mobile/README.md) for sign-in, pairing and builds.
 
 <div align="center">
 
