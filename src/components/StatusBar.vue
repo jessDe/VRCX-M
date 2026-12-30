@@ -157,7 +157,10 @@
                             </HoverCardContent>
                         </HoverCard>
 
-                        <TooltipWrapper v-if="dockerAccount && visibility.docker" :content="dockerTooltip" side="top">
+                        <TooltipWrapper
+                            v-if="dockerAccount && visibility.docker"
+                            :content="`${dockerTooltip} · ↓ ${dockerSpeed} MB/s`"
+                            side="top">
                             <div
                                 role="status"
                                 :aria-label="dockerTooltip"
@@ -166,6 +169,8 @@
                                     class="inline-block size-2 rounded-full shrink-0"
                                     :class="dockerConnected ? 'bg-status-online' : 'bg-status-offline-alt'" />
                                 <span class="text-foreground text-[11px]">Docker</span>
+                                <canvas ref="dockerCanvasRef" class="shrink-0 rounded-sm" aria-hidden="true" />
+                                <span class="text-[10px] tabular-nums text-foreground">{{ dockerMinute }} MB/min</span>
                             </div>
                         </TooltipWrapper>
 
@@ -438,7 +443,7 @@
     import { TooltipWrapper } from '@/components/ui/tooltip';
     import { useI18n } from 'vue-i18n';
     import { openExternalLink } from '@/shared/utils/appActions';
-    import { dockerAccount, dockerConnected } from '@/services/docker';
+    import { dockerAccount, dockerConnected, dockerDownloads } from '@/services/docker';
     import { wsState } from '@/services/websocket';
 
     import dayjs from 'dayjs';
@@ -554,16 +559,22 @@
         configRepository.setString(VISIBILITY_KEY, JSON.stringify(visibility));
     }
 
-    // --- WebSocket message rate + sparkline ---
+    // Both graphs span one minute, with independent vertical scales.
 
     const GRAPH_POINTS = 60;
-    const WS_CANVAS_WIDTH = 48;
-    const WS_CANVAS_HEIGHT = 12;
+    const GRAPH_WIDTH = 48;
+    const GRAPH_HEIGHT = 12;
     const msgHistory = ref(new Array(GRAPH_POINTS).fill(0));
     const msgsLastMinute = ref(0);
     let lastMsgCount = wsState.messageCount;
 
     const wsCanvasRef = ref(null);
+    const dockerCanvasRef = ref(null);
+    const dockerMinute = computed(() =>
+        (dockerDownloads.value.reduce((sum, bytes) => sum + bytes, 0) / 1_000_000).toFixed(2)
+    );
+    // The newest bucket is still filling. Show the last full second on hover.
+    const dockerSpeed = computed(() => ((dockerDownloads.value.at(-2) ?? 0) / 1_000_000).toFixed(3));
     const now = useNow({ scheduler: (cb) => useIntervalFn(cb, 1000) });
 
     useIntervalFn(() => {
@@ -578,29 +589,30 @@
         // Sum of messages in the last 60 seconds
         msgsLastMinute.value = arr.reduce((a, b) => a + b, 0);
 
-        drawSparkline();
+        drawSparkline(wsCanvasRef.value, msgHistory.value);
     }, 1000);
 
     const msgsPerMinuteAvg = computed(() => Math.round(msgsLastMinute.value));
 
-    function drawSparkline() {
-        const canvas = wsCanvasRef.value;
+    watch([dockerCanvasRef, dockerDownloads], ([canvas, samples]) => drawSparkline(canvas, samples), { flush: 'post' });
+
+    function drawSparkline(canvas, data) {
         if (!canvas) return;
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
 
         const dpr = window.devicePixelRatio || 1;
-        canvas.width = Math.floor(WS_CANVAS_WIDTH * dpr);
-        canvas.height = Math.floor(WS_CANVAS_HEIGHT * dpr);
-        canvas.style.width = `${WS_CANVAS_WIDTH}px`;
-        canvas.style.height = `${WS_CANVAS_HEIGHT}px`;
+        canvas.width = Math.floor(GRAPH_WIDTH * dpr);
+        canvas.height = Math.floor(GRAPH_HEIGHT * dpr);
+        canvas.style.width = `${GRAPH_WIDTH}px`;
+        canvas.style.height = `${GRAPH_HEIGHT}px`;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        const w = WS_CANVAS_WIDTH;
-        const h = WS_CANVAS_HEIGHT;
-        const data = msgHistory.value;
+        const w = GRAPH_WIDTH;
+        const h = GRAPH_HEIGHT;
 
         const fg = resolveCssColor('--foreground', '#cfd3dc');
         ctx.clearRect(0, 0, w, h);
+        if (data.length < 2) return;
 
         const max = Math.max(...data, 1);
         const step = w / (data.length - 1);
@@ -737,7 +749,7 @@
             if (n >= 0 && n <= 3) clockCount.value = n;
         }
 
-        drawSparkline();
+        drawSparkline(wsCanvasRef.value, msgHistory.value);
     });
 
     const zoomLevel = ref(100);
@@ -759,7 +771,7 @@
         (enabled) => {
             if (enabled) {
                 nextTick(() => {
-                    drawSparkline();
+                    drawSparkline(wsCanvasRef.value, msgHistory.value);
                 });
             }
         }

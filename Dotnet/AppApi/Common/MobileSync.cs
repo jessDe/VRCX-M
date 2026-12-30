@@ -199,7 +199,7 @@ public partial class AppApi
                 if (code.Length > 0 && SelectDocker(code, account) != account) return false;
                 if (Docker == null || Docker.Peer.Account != account) return false;
                 File.WriteAllText(DockerMarker, account);
-                hub = new HubClient(Docker.Code, account, SQLite.Instance.SyncConnection);
+                hub = new HubClient(Docker, account, SQLite.Instance.SyncConnection);
                 hub.Start();
                 return true;
             }

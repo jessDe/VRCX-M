@@ -182,7 +182,12 @@ try
         Check(Count(phone, "usr1_feed_status WHERE user_id='usr_retry'") == 480, "only complete pages commit on interruption");
     }
     PhoneSql("DROP TRIGGER interrupt_merge");
-    await client.SyncAsync(merged, default, phone);
+    var dockerPeer = client with { IsServer = true };
+    using var session = new DockerSession(dockerPeer, "test-pairing");
+    using var hub = new HubClient(session, dockerPeer.Account, db.ConnectionString);
+    await dockerPeer.SyncAsync(merged, default, phone);
+    Check(hub.Code == session.Code && dockerPeer.DownloadHistory().Sum() > 4096 && client.DownloadHistory().Sum() == 0,
+        "Docker meter includes database pages and preserves the pairing code");
     Check(Count(phone, "usr1_feed_status WHERE user_id='usr_retry'") == 700, "interrupted merge resumes without duplication");
     server.Dispose();
     await Reject(client, "revocation");

@@ -11,6 +11,20 @@ internal static class TestDockerSession
 {
     internal static async Task Run()
     {
+        long second = 0;
+        var meter = new DownloadMeter(() => second);
+        meter.Add(1234);
+        second = 59;
+        meter.Add(2000);
+        meter.Add(345);
+        var snapshotBytes = meter.Snapshot();
+        if (snapshotBytes.Length != 60 || snapshotBytes[0] != 1234 || snapshotBytes[^1] != 2345)
+            throw new Exception("Incorrect rolling meter samples");
+        second++;
+        if (meter.Snapshot().Sum() != 2345) throw new Exception("Old traffic failed to expire");
+        second += 90;
+        if (meter.Snapshot().Sum() != 0) throw new Exception("Stale traffic after sleep");
+        Console.WriteLine("Passed 60-second Docker download history and expiry");
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var ct = limit.Token;
         using var rsa = RSA.Create(2048);
@@ -28,6 +42,7 @@ internal static class TestDockerSession
         const string message = """{"type":"friend-online","content":"{}"}""";
         var pausePipeline = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var closeLink = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        long sentBytes = 0;
         async Task Serve()
         {
             foreach (var channel in new[] { "api", "events" })
@@ -38,10 +53,15 @@ internal static class TestDockerSession
                 var open = JsonSerializer.Deserialize(await Protocol.Read(stream, Protocol.MaxRequest, ct), SyncJson.Default.Request);
                 if (open?.Channel != channel || open.Account != peer.Account || open.Token != peer.Token)
                     throw new Exception("Unpaired Docker request");
-                await Protocol.Write(stream, JsonSerializer.SerializeToUtf8Bytes(
-                    new Handshake(peer.Account, channel), SyncJson.Default.Handshake), 1024, ct);
-                async Task Reply(ApiReply reply) => await Protocol.Write(stream,
-                    JsonSerializer.SerializeToUtf8Bytes(reply, SyncJson.Default.ApiReply), Protocol.MaxReply, ct);
+                var hello = JsonSerializer.SerializeToUtf8Bytes(new Handshake(peer.Account, channel), SyncJson.Default.Handshake);
+                sentBytes += hello.Length + 4;
+                await Protocol.Write(stream, hello, 1024, ct);
+                async Task Reply(ApiReply reply)
+                {
+                    var payload = JsonSerializer.SerializeToUtf8Bytes(reply, SyncJson.Default.ApiReply);
+                    sentBytes += payload.Length + 4;
+                    await Protocol.Write(stream, payload, Protocol.MaxReply, ct);
+                }
                 if (channel == "events")
                 {
                     var timers = new InstanceSnapshot(peer.Account, 100000, [new("usr_friend", "wrld_test:1", 10000)]);
@@ -140,6 +160,10 @@ internal static class TestDockerSession
             await Task.Delay(20, ct);
         }
         using var idle = JsonDocument.Parse(session.ReadEvents());
+        var totals = idle.RootElement.GetProperty("downloadHistory").EnumerateArray().Select(n => n.GetInt64()).ToArray();
+        if (totals.Length != 60 || totals.Sum() != sentBytes || (peer with { }).DownloadHistory().Sum() != 0)
+            throw new Exception("Docker download meter lost bytes, counted uploads or leaked across pairings");
+        Console.WriteLine("Passed exact incoming API, image and event bytes, excluding uploads");
         if (!receivedTimers || idle.RootElement.TryGetProperty("timers", out _))
             throw new Exception("Docker instance timers must arrive once per snapshot");
         if (!idle.RootElement.GetProperty("connected").GetBoolean() || !idle.RootElement.GetProperty("serverConnected").GetBoolean())

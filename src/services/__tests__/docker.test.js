@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { dockerAccount, dockerConnected, dockerPaused, dockerSocket, restoreDocker } from '../docker';
+import { dockerAccount, dockerConnected, dockerDownloads, dockerPaused, dockerSocket, restoreDocker } from '../docker';
 import { serverRecordsFeed, setFeedRecorder } from '../feedRecorder';
 import { instanceEpoch } from '../instanceTimers';
 
@@ -38,6 +38,23 @@ test('Docker stays connected during a pipeline outage and resets on disconnect, 
     expect(dockerConnected.value).toBe(true);
     socket.close();
     expect(dockerConnected.value).toBe(false);
+});
+
+test('download samples replace earlier polls and never carry across accounts', async () => {
+    vi.useFakeTimers();
+    dockerAccount.value = 'usr_first';
+    const downloadHistory = new Array(60).fill(100);
+    const read = vi
+        .fn()
+        .mockResolvedValue(JSON.stringify({ serverConnected: true, connected: true, messages: [], downloadHistory }));
+    vi.stubGlobal('AppApi', { ReadDockerPipeline: read });
+    const socket = dockerSocket();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(dockerDownloads.value).toEqual(downloadHistory);
+    dockerAccount.value = 'usr_next';
+    await vi.advanceTimersByTimeAsync(500);
+    expect(dockerDownloads.value).toEqual([]);
+    socket.close();
 });
 
 test('a Docker timer snapshot keeps its native receipt time and survives idle polls and outages', async () => {

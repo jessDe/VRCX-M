@@ -1,4 +1,4 @@
-import { ref, watch } from 'vue';
+import { ref, shallowRef, watch } from 'vue';
 
 import { clearInstanceTimers, setInstanceTimers } from './instanceTimers';
 
@@ -6,6 +6,8 @@ import { clearInstanceTimers, setInstanceTimers } from './instanceTimers';
 // authoritative even while it cannot be reached.
 export const dockerAccount = ref('');
 export const dockerConnected = ref(false);
+// Received bytes per second, oldest first. These samples belong to one pairing.
+export const dockerDownloads = shallowRef([]);
 export const dockerPaused = ref(false);
 export const dockerLoginError = ref('');
 
@@ -13,6 +15,7 @@ watch(
     [dockerAccount, dockerPaused],
     () => {
         dockerConnected.value = false;
+        dockerDownloads.value = [];
         clearInstanceTimers();
     },
     { flush: 'sync' }
@@ -40,6 +43,7 @@ export function dockerSocket() {
         close() {
             active = false;
             dockerConnected.value = false;
+            dockerDownloads.value = [];
             clearTimeout(timer);
         }
     };
@@ -52,8 +56,9 @@ export function dockerSocket() {
         }
         if (!active) return;
         // A Docker heartbeat with an offline VRChat pipeline is still a live connection.
-        dockerConnected.value =
-            account === dockerAccount.value && !dockerPaused.value && frame.serverConnected === true;
+        const selected = account === dockerAccount.value && !dockerPaused.value;
+        dockerConnected.value = selected && frame.serverConnected === true;
+        dockerDownloads.value = selected && Array.isArray(frame.downloadHistory) ? frame.downloadHistory : [];
         if (frame.timers && !dockerPaused.value && frame.timers.Account === dockerAccount.value) {
             setInstanceTimers(frame.timers, dockerAccount.value, frame.receivedAt);
         }

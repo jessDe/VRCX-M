@@ -83,7 +83,7 @@ internal record Pairing(IPAddress? Host, int Port, byte[] Pin, string Token, str
         internal TcpClient? Client;
         internal ClientWebSocket? Socket;
         internal HttpMessageInvoker? Http;
-        internal SslStream Stream = null!;
+        internal Stream Stream = null!;
         internal long LastUsed;
         public void Dispose()
         {
@@ -115,15 +115,17 @@ internal record Pairing(IPAddress? Host, int Port, byte[] Pin, string Token, str
                 await link.Client.ConnectAsync(Host!, Port, ct).ConfigureAwait(false);
                 transport = link.Client.GetStream();
             }
-            var tls = link.Stream = new SslStream(transport, false, (_, cert, _, _) =>
+            var tls = new SslStream(transport, false, (_, cert, _, _) =>
                 cert != null && CryptographicOperations.FixedTimeEquals(Pin, cert.GetCertHash(HashAlgorithmName.SHA256)));
+            link.Stream = tls;
             await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = Address }, ct).ConfigureAwait(false);
+            if (IsServer) link.Stream = new DownloadStream(tls, ConnectionPool.Downloads);
             if (channel != null)
             {
                 var request = new Request(Token, Account, [], Channel: channel);
-                await Protocol.Write(tls, JsonSerializer.SerializeToUtf8Bytes(request, SyncJson.Default.Request),
+                await Protocol.Write(link.Stream, JsonSerializer.SerializeToUtf8Bytes(request, SyncJson.Default.Request),
                     Protocol.MaxRequest, ct).ConfigureAwait(false);
-                var hello = JsonSerializer.Deserialize(await Protocol.Read(tls, 1024, ct).ConfigureAwait(false),
+                var hello = JsonSerializer.Deserialize(await Protocol.Read(link.Stream, 1024, ct).ConfigureAwait(false),
                     SyncJson.Default.Handshake);
                 if (hello?.Account == Account && hello.Peer == "sync-only")
                     throw new UnauthorizedAccessException("Scan a fresh Docker QR to enable VRChat access.");
@@ -139,16 +141,19 @@ internal record Pairing(IPAddress? Host, int Port, byte[] Pin, string Token, str
     // to this exact pairing object and cannot cross an account or pairing change.
     private sealed class Pool
     {
+        internal readonly DownloadMeter Downloads = new(static () => Environment.TickCount64 / 1000);
         internal readonly SemaphoreSlim Limit = new(4);
         internal readonly ConcurrentStack<Link> Idle = new();
     }
     private static readonly ConditionalWeakTable<Pairing, Pool> Pools = new();
+    private Pool ConnectionPool => Pools.GetValue(this, static _ => new Pool());
+    internal long[] DownloadHistory() => ConnectionPool.Downloads.Snapshot();
 
     internal async Task<ApiReply> CallAsync(string path, string method = "GET", string? body = null,
         CancellationToken ct = default, string? contentType = null)
     {
         if (!IsServer) throw new InvalidOperationException("Pair a Docker server first.");
-        var pool = Pools.GetValue(this, static _ => new Pool());
+        var pool = ConnectionPool;
         await pool.Limit.WaitAsync(ct).ConfigureAwait(false);
         try
         {

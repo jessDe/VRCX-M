@@ -132,8 +132,11 @@ internal sealed class DockerSession : IDisposable
                 ReceiveTimers, value => serverConnected = value));
             var batch = new List<string>();
             while (batch.Count < 64 && events.TryDequeue(out var raw)) batch.Add(raw);
-            if (pendingTimers == null) return JsonSerializer.Serialize(new { serverConnected, connected = online, messages = batch });
-            var frame = JsonSerializer.Serialize(new { serverConnected, connected = online, messages = batch, timers = pendingTimers, receivedAt });
+            var downloadHistory = Peer.DownloadHistory();
+            if (pendingTimers == null)
+                return JsonSerializer.Serialize(new { serverConnected, connected = online, messages = batch, downloadHistory });
+            var frame = JsonSerializer.Serialize(new { serverConnected, connected = online, messages = batch,
+                downloadHistory, timers = pendingTimers, receivedAt });
             pendingTimers = null;
             return frame;
         }

@@ -28,8 +28,9 @@ internal sealed class HubClient : IDisposable
     internal volatile Conflict[] Conflicts = [];
     private readonly ConcurrentDictionary<Conflict, bool> decisions = new();
 
-    internal HubClient(string code, string account, string connectionString)
-        : this(Pairing.Parse(code), account, connectionString) => Code = code;
+    // Use the active peer so sync downloads appear in the same meter as media.
+    internal HubClient(DockerSession session, string account, string connectionString)
+        : this(session.Peer, account, connectionString) => Code = session.Code;
 
     internal HubClient(Pairing pairing, string account, string connectionString)
     {

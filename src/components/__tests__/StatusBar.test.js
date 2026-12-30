@@ -3,7 +3,7 @@ import { createI18n } from 'vue-i18n';
 import { createTestingPinia } from '@pinia/testing';
 import { mount } from '@vue/test-utils';
 import { nextTick, ref } from 'vue';
-import { dockerAccount, dockerConnected } from '../../services/docker';
+import { dockerAccount, dockerConnected, dockerDownloads } from '../../services/docker';
 import configRepository from '../../services/config';
 
 import StatusBar from '../StatusBar.vue';
@@ -110,7 +110,7 @@ const i18n = createI18n({
 
 const stubs = {
     TooltipWrapper: {
-        template: '<span data-testid="tooltip"><slot /></span>',
+        template: '<span data-testid="tooltip" :title="content"><slot /></span>',
         props: ['content', 'disabled', 'delayDuration', 'delay-duration', 'side']
     },
     ContextMenu: { template: '<div><slot /></div>' },
@@ -230,6 +230,35 @@ describe('StatusBar.vue - Docker indicator', () => {
         await nextTick();
         expect(wrapper.text()).not.toContain('Docker');
         wrapper.unmount();
+    });
+
+    test('shows a separate rolling download graph in MB and the last complete second on hover', async () => {
+        const ctx = {
+            setTransform: vi.fn(),
+            clearRect: vi.fn(),
+            beginPath: vi.fn(),
+            moveTo: vi.fn(),
+            lineTo: vi.fn(),
+            stroke: vi.fn()
+        };
+        const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx);
+        dockerAccount.value = 'usr_test';
+        const wrapper = mountStatusBar();
+        const docker = wrapper.get('[aria-label^="Docker:"]');
+        expect(docker.text()).toContain('0.00 MB/min');
+        expect(docker.find('canvas').exists()).toBe(true);
+        await nextTick();
+        await nextTick();
+        ctx.lineTo.mockClear();
+        dockerDownloads.value = [...new Array(57).fill(0), 1_000_000, 250_000, 500_000];
+        await nextTick();
+        expect(docker.text()).toContain('1.75 MB/min');
+        expect(ctx.lineTo).toHaveBeenCalledTimes(59);
+        expect(ctx.lineTo).toHaveBeenLastCalledWith(48, 7);
+        expect(wrapper.get('[title^="Docker:"]').attributes('title')).toContain('0.250 MB/s');
+        expect(wrapper.findAll('canvas')).toHaveLength(2);
+        wrapper.unmount();
+        canvas.mockRestore();
     });
 
     test('right-click menu hides just Docker and persists the preference', async () => {
