@@ -11,6 +11,13 @@ internal static class TestDockerSession
 {
     internal static async Task Run()
     {
+        var folder = Directory.CreateTempSubdirectory("VRCX-paired-images-");
+        try { await Run(folder.FullName); }
+        finally { folder.Delete(true); }
+    }
+
+    private static async Task Run(string folder)
+    {
         long second = 0;
         var meter = new DownloadMeter(() => second);
         meter.Add(1234);
@@ -35,7 +42,10 @@ internal static class TestDockerSession
         listener.Start();
         var peer = new Pairing(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port,
             cert.GetCertHash(HashAlgorithmName.SHA256), new string('A', 64), "usr_desktop", true, true);
-        using var session = new DockerSession(peer, "");
+        await TestPairedImages.Run(peer, () => new System.Data.SQLite.SQLiteConnection(
+            $"Data Source={Path.Join(folder, "test.sqlite")}"));
+        using var session = new DockerSession(peer, "", folder);
+        byte[] png = [137, 80, 78, 71, 13, 10, 26, 10];
         const string profile = """{"id":"usr_desktop"}""";
         const string url = "https://api.vrchat.cloud/api/1/";
         const string asset = "https://assets.vrchat.com/badge.png?size=128";
@@ -78,12 +88,12 @@ internal static class TestDockerSession
                     await Reply((i, call) switch
                     {
                         (0, { Path: url + "auth/user", Method: "GET", Body: null }) => new ApiReply(200, profile),
-                        (1, { Path: url + "file/test", Method: "GET" }) => new ApiReply(200, "", "image/png", [1, 2, 3]),
+                        (1, { Path: url + "file/test", Method: "GET" }) => new ApiReply(200, "", "image/png", png),
                         (2, { Method: "PUT", Body: "AQID", ContentType: "image/png" }) => new ApiReply(200, ""),
                         (3, { Path: url + "auth/user" }) => new ApiReply(200, """{"id":"usr_other"}"""),
-                        (4, { Path: asset, Method: "GET", Body: null }) => new ApiReply(200, "", "image/png", [4, 5]),
-                        (5, { Path: asset }) => new ApiReply(503, "Offline"),
-                        (6, { Path: asset }) => new ApiReply(200, "Not an image", "application/json"),
+                        (4, { Path: asset, Method: "GET", Body: null }) => new ApiReply(200, "", "image/png", png),
+                        (5, { Path: asset + "&v=2" }) => new ApiReply(503, "Offline"),
+                        (6, { Path: asset + "&v=2" }) => new ApiReply(200, "Not an image", "application/json"),
                         _ => throw new Exception("Unexpected API relay request")
                     });
                 }
@@ -94,7 +104,15 @@ internal static class TestDockerSession
         using var auth = new HttpRequestMessage(HttpMethod.Get, url + "auth/user");
         var result = await session.Request(auth).WaitAsync(ct);
         if (result.Body != profile || result.Bytes is { Length: > 0 }) throw new Exception("Lost Docker profile");
-        if ((await session.Image(url + "file/test").WaitAsync(ct)).Bytes!.Length != 3) throw new Exception("No image");
+        if (!(await session.Image(url + "file/test").WaitAsync(ct)).Bytes!.SequenceEqual(png)) throw new Exception("No image");
+        using var preview = new HttpRequestMessage(HttpMethod.Get, url + "file/test#preview");
+        if (!(await session.Request(preview).WaitAsync(ct)).Bytes!.SequenceEqual(png))
+            throw new Exception("Preview did not reuse the cached image");
+        using var usage = JsonDocument.Parse((await session.Images.Settings()).ToJson());
+        if (usage.RootElement.GetProperty("usedBytes").GetInt64() != 4096 ||
+            usage.RootElement.GetProperty("limitMiB").GetInt32() != 512 ||
+            usage.RootElement.GetProperty("maxMiB").GetInt32() != PairedImageCache.MaxLimitMiB)
+            throw new Exception("Desktop settings reported incorrect usage or limits");
         using var upload = new HttpRequestMessage(HttpMethod.Put, url + "vrcx-upload/" + Guid.NewGuid().ToString("N"))
         {
             Content = new ByteArrayContent([1, 2, 3])
@@ -118,13 +136,13 @@ internal static class TestDockerSession
             var old = Path.Join(staging.FullName, Guid.NewGuid().ToString("N") + ".png");
             File.WriteAllBytes(old, [9]);
             File.SetLastWriteTimeUtc(old, DateTime.UtcNow.AddHours(-1));
-            using var notifications = new DockerSession(peer, "");
+            await session.Image(asset).WaitAsync(ct);
+            using var notifications = new DockerSession(peer, "", folder);
             var file = await notifications.NotificationImage(asset + "#crop", staging.FullName).WaitAsync(ct);
-            if (File.Exists(old) || !File.ReadAllBytes(file).SequenceEqual(new byte[] { 4, 5 }))
+            if (File.Exists(old) || !File.ReadAllBytes(file).SequenceEqual(png))
                 throw new Exception("Missing relayed notification image");
-            // Repeat the same URL with the file still present. Neither an outage
-            // nor invalid media may fall back to a local entry or a direct GET.
-            foreach (var address in new[] { asset, asset, "https://example.com/image.png", "http://assets.vrchat.com/asset.png" })
+            // A new version must never fall back to the old bytes or a direct GET.
+            foreach (var address in new[] { asset + "&v=2", asset + "&v=2", "https://example.com/image.png", "http://assets.vrchat.com/asset.png" })
             {
                 try
                 {
@@ -179,6 +197,8 @@ internal static class TestDockerSession
         }
         closeLink.SetResult();
         await server;
+        if (!(await session.Image(asset).WaitAsync(ct)).Bytes!.SequenceEqual(png))
+            throw new Exception("Cached image lost when Docker went offline");
         while (true)
         {
             using var closed = JsonDocument.Parse(session.ReadEvents());

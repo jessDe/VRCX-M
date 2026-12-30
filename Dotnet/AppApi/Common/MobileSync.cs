@@ -121,7 +121,7 @@ public partial class AppApi
                 var code = Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(path), null,
                     DataProtectionScope.CurrentUser));
 #endif
-                var selected = new DockerSession(code);
+                var selected = new DockerSession(code, Program.AppDataDirectory);
                 if (selected.Peer.Account != account) throw new InvalidDataException();
                 if (!File.Exists(DockerMarker)) File.WriteAllText(DockerMarker, account);
                 Docker = selected;
@@ -147,7 +147,7 @@ public partial class AppApi
             if (server != null || hub != null) return "";
             try
             {
-                var selected = new DockerSession(code.Trim());
+                var selected = new DockerSession(code.Trim(), Program.AppDataDirectory);
                 var account = selected.Peer.Account;
                 if (expectedAccount.Length != 0 && expectedAccount != account) return "";
                 var path = HubPath(account);
@@ -188,6 +188,12 @@ public partial class AppApi
     }
 #endif
     public string ReadDockerPipeline() => Docker?.ReadEvents() ?? "{\"connected\":false,\"messages\":[]}";
+
+    public async System.Threading.Tasks.Task<string> GetImageCacheUsage() =>
+        (await (Docker ?? throw new InvalidOperationException()).Images.Settings()).ToJson();
+
+    public async System.Threading.Tasks.Task<string> SetImageCacheLimit(int limitMiB) =>
+        (await (Docker ?? throw new InvalidOperationException()).Images.Settings(limitMiB)).ToJson();
 
     public bool ConnectSyncHub(string code, string account)
     {

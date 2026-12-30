@@ -812,6 +812,19 @@
                 "media": "Media",
                 "integrations": "Integrations"
             },
+            "image_cache": {
+                "header": "Local image cache",
+                "usage": "Storage on this device",
+                "used": "{used} of {limit} MiB used",
+                "off": "Disk cache off · {used} stored",
+                "limit": "Limit (MiB)",
+                "save": "Save",
+                "saved": "Limit saved on this device.",
+                "hint": "This device keeps images from Docker. It removes the least recently used images only when a new one needs space. Set the limit to 0 to pause disk caching and keep existing images.",
+                "range": "Enter a whole number from 0 to {max} MiB.",
+                "read_error": "Couldn’t read cache usage. Try refreshing.",
+                "save_error": "Couldn’t save the limit. Try again."
+            },
             "social": {
                 "interaction": {
                     "header": "Interaction"

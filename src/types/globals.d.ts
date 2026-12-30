@@ -186,6 +186,8 @@ declare global {
         CurrentCulture(): Promise<string>;
         CurrentLanguage(): Promise<string>;
         GetVersion(): Promise<string>;
+        GetImageCacheUsage(): Promise<string>;
+        SetImageCacheLimit(limitMiB: number): Promise<string>;
         VrcClosedGracefully(): Promise<boolean>;
         GetVRChatLaunchArguments(): Promise<string>;
         MobileSyncInfo(): Promise<string>;

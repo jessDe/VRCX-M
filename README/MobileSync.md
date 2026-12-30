@@ -18,6 +18,12 @@ Run `build/Cef/VRCX.exe` with its dependencies and HTML directory in place.
 
 ## Docker server
 
+In Docker mode, open **Settings → Media → Local image cache** to see current usage and change this PC's image cache limit. The default is **512 MiB**. Enter a whole number from 0 to 10,240 MiB. Setting 0 pauses disk caching and keeps existing images. Usage counts at least 4 KiB per image and excludes database overhead.
+
+Previews, notifications and the main window share these local copies across restarts. Lowering the limit keeps existing images until a new image needs space. The app then removes the least recently used images first. Versions, sizes and query strings have separate entries. Notification files handed to the overlay are still temporary.
+
+The cache lives in `paired-images.sqlite` in the app data folder. It holds image bytes and hashed lookup keys, stays separate from the synced library and isolates each pairing. Only cache misses require a download from Docker.
+
 Follow [SERVER.md](https://github.com/jessDe/VRCX-M/blob/Server/SERVER.md) to start Docker on a LAN or behind Cloudflare Tunnel. Enable tracking and sign the server into VRChat. From the Compose directory on the Docker host run the following in a private terminal.
 
 ```sh

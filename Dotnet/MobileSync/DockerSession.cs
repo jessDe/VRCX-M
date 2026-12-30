@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Data.SQLite;
 using System.IO;
 using System.Net.Http;
 using System.Text.Json;
@@ -15,6 +16,7 @@ internal sealed class DockerSession : IDisposable
 {
     internal readonly Pairing Peer;
     internal readonly string Code;
+    internal readonly PairedImageCache Images;
     private readonly CancellationTokenSource stop = new();
     private readonly Queue<string> events = new();
     private InstanceSnapshot? pendingTimers;
@@ -25,13 +27,17 @@ internal sealed class DockerSession : IDisposable
     private int checkedNotifications;
     private static readonly TimeSpan NotificationLifetime = TimeSpan.FromMinutes(10);
 
-    internal DockerSession(string code) : this(Pairing.Parse(code), code) { }
+    internal DockerSession(string code, string folder) : this(Pairing.Parse(code), code, folder) { }
 
-    internal DockerSession(Pairing peer, string code)
+    internal DockerSession(Pairing peer, string code, string folder)
     {
         Peer = peer;
         if (!Peer.IsServer) throw new InvalidDataException("A Docker pairing code is required.");
         Code = code;
+        Images = new(peer, () => new SQLiteConnection(new SQLiteConnectionStringBuilder
+        {
+            DataSource = Path.Join(folder, "paired-images.sqlite"), DefaultTimeout = 1
+        }.ConnectionString), 512 * PairedImageCache.MiB);
     }
 
     internal static bool IsVrchat(Uri uri)
@@ -53,8 +59,13 @@ internal sealed class DockerSession : IDisposable
             ? Convert.ToBase64String(await request.Content.ReadAsByteArrayAsync(stop.Token).ConfigureAwait(false))
             : await request.Content.ReadAsStringAsync(stop.Token).ConfigureAwait(false);
         var uri = request.RequestUri!;
-        var reply = await Peer.CallAsync(uri.AbsoluteUri, request.Method.Method, body, stop.Token, type?.ToString())
-            .ConfigureAwait(false);
+        var media = request.Method == HttpMethod.Get && body == null && IsImageAddress(uri) &&
+            (uri.AbsolutePath.StartsWith("/api/1/image/", StringComparison.Ordinal) ||
+             uri.AbsolutePath.StartsWith("/api/1/file/", StringComparison.Ordinal) ||
+             uri.IdnHost is "assets.vrchat.com" or "files.vrchat.cloud" or "d348imysud55la.cloudfront.net");
+        var reply = media ? await Media(uri).ConfigureAwait(false)
+            : await Peer.CallAsync(uri.AbsoluteUri, request.Method.Method, body, stop.Token, type?.ToString())
+                .ConfigureAwait(false);
         stop.Token.ThrowIfCancellationRequested();
         if (reply.Status == 200 && uri.AbsolutePath == "/api/1/auth/user" && request.Method == HttpMethod.Get)
         {
@@ -65,14 +76,21 @@ internal sealed class DockerSession : IDisposable
         return reply;
     }
 
+    private static bool IsImageAddress(Uri uri) => IsVrchat(uri) &&
+        uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort && uri.UserInfo.Length == 0;
+
+    private Task<ApiReply> Media(Uri uri)
+    {
+        // Keep versions, query strings and sizes, but share fragments across views.
+        var url = uri.GetLeftPart(UriPartial.Query);
+        return Images.Get(url, () => Peer.CallAsync(url, ct: stop.Token), stop.Token);
+    }
+
     internal async Task<ApiReply> Image(string url)
     {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || !IsVrchat(uri) ||
-            uri.Scheme != Uri.UriSchemeHttps || !uri.IsDefaultPort || uri.UserInfo.Length != 0)
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || !IsImageAddress(uri))
             throw new InvalidDataException("Invalid VRChat image URL.");
-        // Fragment identifiers are for the renderer. All views should share
-        // the same Docker cache key, including any query string or image size.
-        var result = await Peer.CallAsync(uri.GetLeftPart(UriPartial.Query), ct: stop.Token).ConfigureAwait(false);
+        var result = await Media(uri).ConfigureAwait(false);
         stop.Token.ThrowIfCancellationRequested();
         if (result.Status != 200 || result.Bytes is not { Length: > 0 } ||
             result.ContentType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) != true)

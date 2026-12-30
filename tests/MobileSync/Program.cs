@@ -183,7 +183,7 @@ try
     }
     PhoneSql("DROP TRIGGER interrupt_merge");
     var dockerPeer = client with { IsServer = true };
-    using var session = new DockerSession(dockerPeer, "test-pairing");
+    using var session = new DockerSession(dockerPeer, "test-pairing", Path.GetDirectoryName(path)!);
     using var hub = new HubClient(session, dockerPeer.Account, db.ConnectionString);
     await dockerPeer.SyncAsync(merged, default, phone);
     Check(hub.Code == session.Code && dockerPeer.DownloadHistory().Sum() > 4096 && client.DownloadHistory().Sum() == 0,
