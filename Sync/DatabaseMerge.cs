@@ -212,6 +212,35 @@ internal sealed class DatabaseMerge
         // A client may only discover a new friendship on its next two-minute
         // refresh. Ignore name and trust edits when finding a real reversal.
         Guard("friend_log_history", "type=NEW.type", 180, "'Friend','Unfriend'");
+        // A device can first observe a profile change hours or days later.
+        // Compare the exact transition to the nearest edit of the same field
+        // in either direction, so a change back and a later repeat both survive.
+        var history = prefix + "friend_log_history";
+        Execute($"CREATE INDEX IF NOT EXISTS sync_{history}_edits ON {history}(user_id,type,created_at,id)", tx);
+        void GuardEdit(string type, string field)
+        {
+            var same = $"previous_{field}=NEW.previous_{field} AND {field}=NEW.{field}";
+            Execute($"""
+                CREATE TRIGGER IF NOT EXISTS vrcx_{history}_{field}_dedup_v1
+                BEFORE INSERT ON {history}
+                WHEN NEW.type='{type}' AND NEW.user_id<>'' AND NEW.created_at<>''
+                 AND NEW.previous_{field}<>'' AND NEW.{field}<>''
+                 AND (
+                    (SELECT {same} FROM {history}
+                     WHERE user_id=NEW.user_id AND type=NEW.type AND created_at<=NEW.created_at
+                     ORDER BY created_at DESC,id DESC LIMIT 1)
+                    OR
+                    (SELECT {same} FROM {history}
+                     WHERE user_id=NEW.user_id AND type=NEW.type AND created_at>NEW.created_at
+                     ORDER BY created_at,id LIMIT 1)
+                 )
+                BEGIN
+                    SELECT RAISE(IGNORE);
+                END;
+                """, tx);
+        }
+        GuardEdit("DisplayName", "display_name");
+        GuardEdit("TrustLevel", "trust_level");
         foreach (var table in tables)
             if (Tracked(table)) Track(table, tx);
         tx.Commit();

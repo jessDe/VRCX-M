@@ -169,16 +169,32 @@ export function addFriendship(id) {
         });
 }
 
+// A stale client can report a change already imported from another device.
+// Only publish events that were actually inserted. Advance the baseline
+// immediately in updateFriendship, even when SQLite ignores the observation.
+async function recordProfileChange(entry) {
+    const userStore = useUserStore();
+    const account = userStore.currentUser.id;
+    const rowId = await database.addFriendLogHistory(entry);
+    if (!rowId || userStore.currentUser?.id !== account) {
+        return;
+    }
+    entry.rowId = rowId;
+    const { friendLogTable } = storeToRefs(useFriendStore());
+    const rows = friendLogTable.value?.data;
+    if (rows && !rows.some((row) => row.rowId === rowId)) {
+        rows.push(entry);
+    }
+    useNotificationStore().queueFriendLogNoty(entry);
+    useSharedFeedStore().addEntry(entry);
+    useUiStore().notifyMenu('friend-log');
+}
+
 /**
  * @param {object} ref
  */
 export function updateFriendship(ref) {
     const friendStore = useFriendStore();
-    const notificationStore = useNotificationStore();
-    const sharedFeedStore = useSharedFeedStore();
-    const uiStore = useUiStore();
-
-    const { friendLogTable } = storeToRefs(friendStore);
     const { friendLog } = friendStore;
 
     const ctx = friendLog.get(ref.id);
@@ -201,11 +217,7 @@ export function updateFriendship(ref) {
                 previousDisplayName: ctx.displayName,
                 friendNumber: ref.$friendNumber
             };
-            // Sentry: VRCX-WEB-2A7
-            friendLogTable.value?.data.push(friendLogHistoryDisplayName);
-            database.addFriendLogHistory(friendLogHistoryDisplayName);
-            notificationStore.queueFriendLogNoty(friendLogHistoryDisplayName);
-            sharedFeedStore.addEntry(friendLogHistoryDisplayName);
+            recordProfileChange(friendLogHistoryDisplayName);
             const friendLogCurrent = {
                 userId: ref.id,
                 displayName: ref.displayName,
@@ -215,7 +227,6 @@ export function updateFriendship(ref) {
             friendLog.set(ref.id, friendLogCurrent);
             database.setFriendLogCurrent(friendLogCurrent);
             ctx.displayName = ref.displayName;
-            uiStore.notifyMenu('friend-log');
         }
     }
     if (ref.$trustLevel && ctx.trustLevel && ctx.trustLevel !== ref.$trustLevel) {
@@ -242,10 +253,7 @@ export function updateFriendship(ref) {
             previousTrustLevel: ctx.trustLevel,
             friendNumber: ref.$friendNumber
         };
-        friendLogTable.value.data.push(friendLogHistoryTrustLevel);
-        database.addFriendLogHistory(friendLogHistoryTrustLevel);
-        notificationStore.queueFriendLogNoty(friendLogHistoryTrustLevel);
-        sharedFeedStore.addEntry(friendLogHistoryTrustLevel);
+        recordProfileChange(friendLogHistoryTrustLevel);
         const friendLogCurrent2 = {
             userId: ref.id,
             displayName: ref.displayName,
@@ -254,7 +262,6 @@ export function updateFriendship(ref) {
         };
         friendLog.set(ref.id, friendLogCurrent2);
         database.setFriendLogCurrent(friendLogCurrent2);
-        uiStore.notifyMenu('friend-log');
     }
     ctx.trustLevel = ref.$trustLevel;
 }

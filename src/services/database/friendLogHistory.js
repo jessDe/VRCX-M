@@ -26,8 +26,26 @@ const friendLogHistory = {
     },
 
     addFriendLogHistory(entry) {
-        sqliteService.executeNonQuery(
-            `INSERT OR IGNORE INTO ${dbVars.userPrefix}_friend_log_history (created_at, type, user_id, display_name, previous_display_name, trust_level, previous_trust_level, friend_number) VALUES (@created_at, @type, @user_id, @display_name, @previous_display_name, @trust_level, @previous_trust_level, @friend_number)`,
+        const table = `${dbVars.userPrefix}_friend_log_history`;
+        // A client can see an old profile on startup before its first sync
+        // installs the merge triggers. Check the last change in the same write.
+        const profileChange = entry.type === 'DisplayName' || entry.type === 'TrustLevel';
+        const guard = profileChange
+            ? `WHERE NOT EXISTS (
+                SELECT 1 FROM (
+                    SELECT display_name, previous_display_name, trust_level, previous_trust_level
+                    FROM ${table}
+                    WHERE user_id = @user_id AND type = @type AND created_at <= @created_at
+                    ORDER BY created_at DESC, id DESC LIMIT 1
+                )
+                WHERE (@type = 'DisplayName' AND display_name IS @display_name AND previous_display_name IS @previous_display_name)
+                   OR (@type = 'TrustLevel' AND trust_level IS @trust_level AND previous_trust_level IS @previous_trust_level)
+            )`
+            : '';
+        return sqliteService.executeInsert(
+            `INSERT OR IGNORE INTO ${table} (created_at, type, user_id, display_name, previous_display_name, trust_level, previous_trust_level, friend_number)
+             SELECT @created_at, @type, @user_id, @display_name, @previous_display_name, @trust_level, @previous_trust_level, @friend_number
+             ${guard}`,
             {
                 '@created_at': entry.created_at,
                 '@type': entry.type,
