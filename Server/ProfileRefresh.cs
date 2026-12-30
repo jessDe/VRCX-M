@@ -107,7 +107,8 @@ internal sealed partial class ProfileFeed
         return true;
     }
 
-    internal void SnapshotPage(JsonArray users, DateTime requested, DateTime utc, bool publicProfile = false, bool offline = false)
+    internal void SnapshotPage(JsonArray users, DateTime requested, DateTime utc, bool publicProfile = false,
+        bool offline = false, string? expectedSession = null)
     {
         using var db = Open();
         using var tx = db.BeginTransaction();
@@ -124,7 +125,7 @@ internal sealed partial class ProfileFeed
                 InstanceTimers.Observe(state, cmd, utc, offline ? "friend-offline" : null, user, requested: requested);
             Observe(cmd, user, utc, requested, publicProfile);
         }
-        tx.Commit();
+        if (expectedSession == null || expectedSession == state.InstanceSession) tx.Commit();
     }
 
     internal async Task<bool> NextProfile(Api api, CancellationToken ct)

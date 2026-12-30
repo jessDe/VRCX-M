@@ -88,11 +88,23 @@ Back up existing databases first. Use matching versions of the **PC** and **Mobi
 - **Mobile** — Choose **Scan PC or server QR** on the welcome screen. Confirm the server address and account. You can also paste the new code or use **Open QR image**. If already signed in, open the **PC** library to change the pairing. Signing into Docker mode uses the server session without a second VRChat login.
 - Both apps refresh about every two minutes while active. Mobile sync pauses in the background. The computer can be off while the phone syncs.
 
-The server merges existing Game Logs, feed, friendship and notification history, avatar history, cached world and avatar metadata, local favorites, prints, tags and local memos. The PC supplies cached names, trust levels and notes to the server's offline library. Those directory entries are a cache and may be stale. Changes to live VRChat account data still go through VRChat. Device preferences, account sessions, raw log files and private application settings are excluded from sync.
+The server merges existing Game Logs, feed, friendship and notification history, avatar history, cached world and avatar metadata, local favorites, prints, tags and local memos. The PC supplies notes, friend numbers and cached profile fields to the server's offline library. When tracking is enabled, Docker keeps the names and trust levels it has observed even if a returning PC has older data. Changes to live VRChat account data still go through VRChat. Device preferences, account sessions, raw log files and private application settings are excluded from sync.
 
 Docker waits 170 seconds before confirming an Offline transition. Reconnecting within that interval cancels it. Pending transitions survive a server restart. Repeated Friend and Unfriend events are ignored until the relationship changes. On merge, matching observations are guarded for two seconds for Feed events and three minutes for friendship changes. An intervening reversal starts a new event. Existing history is left intact.
 
 History is additive and uses the existing record keys. Most deletions do not propagate, so a favorite may reappear. For mismatched memos use **Keep PC** or **Keep server** in desktop sync settings, or review the phone's Pending tab. Memos up to 4,096 characters can be edited over sync. Some PC tables including local favorites, game logs, private instance identifiers and memos are database-wide and may include other accounts.
+
+## Shared media cache
+
+In Docker account mode, the server fetches VRChat images on demand. The first request for a photo, avatar, world thumbnail, badge or emoji can fill the cache for both apps. The same applies to supported Ogg media. Clients still receive the bytes to display or play the content. Mobile keeps a short in-memory buffer for scrolling, and desktop notifications may require temporary local files. Standalone mode is unchanged.
+
+The cache uses `/data/media-cache.sqlite` in the existing private volume. Rebuilding the container keeps it. Only a client with account access can request media through a signed-in server. The cache stores media bytes and hashed lookup keys separately from history. It does not store redirect links, live API data, or session credentials. Database sync never copies the cache.
+
+The default budget is 10 GiB (10,240 MiB). Set `VRCX_MEDIA_CACHE_MB` in `.env` for LAN or Cloudflare and recreate the service to change it. Set it to `0` to stop reading and writing the cache while continuing to relay requests. This leaves any existing cache file in the volume. The limit covers media with a minimum charge of 4 KiB per item. Allow additional space for SQLite indexes and temporary transaction files.
+
+Different versions, sizes and query strings have separate entries. Versioned file and image URLs last up to seven days, other URLs up to one hour. Shorter upstream limits take precedence. Responses marked `no-store` or `no-cache` bypass storage. When space runs low, Docker evicts the least recently used items. If the cache is unavailable the server still handles the download.
+
+Run `docker compose exec server dotnet VRCX.Server.dll status` to check cache usage, hits and saves. The counters restart with the service. Treat backups containing this file as private.
 
 ## Optional always-on tracking
 
@@ -139,9 +151,13 @@ If an older build reported `The tracking session changed` while you were enterin
 
 For browser approval, use `docker compose exec server dotnet VRCX.Server.dll login-device`. First [sign in to VRChat](https://vrchat.com/home/login) in your browser. Open the full link in that same browser, check the code and approve your own server. Leave the terminal open until it confirms authorization.
 
-With tracking connected, Docker records the six client Feed categories even when both clients are closed. These are Online, Offline, GPS (shared locations), Status, Avatar and Bio. It also tracks friend additions and removals. Check for `VRChat tracking: connected` and `Profile tracking: running` in the status output.
+With tracking connected, Docker records the six client Feed categories even when both clients are closed. These are Online, Offline, GPS (shared locations), Status, Avatar and Bio. It also records friend additions, removals, display name changes and trust level changes in the Friend Log. Check for `VRChat tracking: connected` and `Profile tracking: running` in the status output.
 
-The server reads live friend updates, checks the online and offline friend lists at startup and every six hours, and refreshes stale public profiles about once a day. The first observation of each profile field sets a baseline. Later changes include previous and current images, bio text and bio links. A separate worker resolves avatar metadata through VRChat, skips custom icons and backs off on rate limits. Pending avatar lookups and profile baselines survive a restart in the existing data volume. Only Feed records sync to the clients.
+Update Docker before updating the clients. In Docker account mode, only the server writes new display name and trust level changes. PC and Mobile show the previous and current values in the Friend Log after sync, including changes collected while both apps were closed. Standalone and database-only pairings keep their existing local tracking behavior. Existing history is preserved.
+
+The server reads live friend updates, checks the online and offline friend lists at startup and every six hours, and refreshes stale public profiles about once a day. It also checks the friend data VRChat returns through the server when a client requests it. The first known value of each field sets a baseline, including the first trust level after upgrading. A missing rank on a limited friend list leaves the last known rank unchanged.
+
+A separate worker resolves avatar metadata through VRChat, skips custom icons and backs off on rate limits. Pending avatar lookups and profile baselines survive a restart in the existing data volume. The private snapshots stay on the server. Feed and Friend Log entries sync to the clients.
 
 Updates depend on what VRChat makes visible. A profile edit may first appear on a later refresh. Multiple changes between observations or during outages cannot always be reconstructed. In-game proximity, players in your room and game logs require a game client.
 

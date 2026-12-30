@@ -34,7 +34,8 @@ internal sealed class DatabaseMerge
         return char.IsDigit(prefix[0]) ? "_" + prefix : prefix;
     }
 
-    internal DatabaseMerge(DbConnection connection, string account, bool desktop = false, bool revisions = true)
+    internal DatabaseMerge(DbConnection connection, string account, bool desktop = false, bool revisions = true,
+        bool serverProfiles = false)
     {
         db = connection;
         this.revisions = revisions;
@@ -71,7 +72,15 @@ internal sealed class DatabaseMerge
         // cached names or notes into a client's live VRChat relationship state.
         if (desktop) tables = [..tables,
             new(p+"friend_log_current", "user_id,display_name,trust_level,friend_number", Incremental: false,
-                Update: "display_name=excluded.display_name,trust_level=excluded.trust_level,friend_number=excluded.friend_number",
+                // A returning desktop's cache can predate days of server activity.
+                // Let it supply the friend number and fields Docker hasn't seen yet.
+                Update: serverProfiles ? """
+                    (display_name,trust_level)=(
+                        SELECT coalesce(json_extract(snapshot,'$.Name'),excluded.display_name),
+                               coalesce(json_extract(snapshot,'$.TrustLevel'),excluded.trust_level)
+                        FROM (SELECT 1) LEFT JOIN tracker_profiles ON user_id=excluded.user_id
+                    ),friend_number=excluded.friend_number
+                    """ : "display_name=excluded.display_name,trust_level=excluded.trust_level,friend_number=excluded.friend_number",
                 UploadOnly: true),
             new(p+"notes", "user_id,display_name,note,created_at", Incremental: false,
                 Update: "display_name=excluded.display_name,note=excluded.note,created_at=excluded.created_at", UploadOnly: true)

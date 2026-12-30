@@ -12,6 +12,9 @@ namespace VRCX.Server;
 // Pairing grants access to VRCX operations, never to the session cookie.
 internal sealed class ApiGateway(State state)
 {
+    // Socket events, background polling and relayed reads share one collector.
+    internal ProfileFeed Profiles { get; } = new(state);
+    internal MediaCache Media { get; } = new(state, state.MediaCacheMiB * 1024L * 1024);
     private readonly object gate = new();
     private readonly HashSet<Channel<ApiReply>> listeners = [];
     private readonly SemaphoreSlim capacity = new(8);
@@ -142,50 +145,55 @@ internal sealed class ApiGateway(State state)
     }
 
     // Both apps often ask for the same thumbnail or profile at the same time.
-    // Share only the in-flight GET. Never replay a mutation or cache stale data.
+    // Share concurrent GETs. Only validated media can outlive the request.
     private async Task<ApiReply> Execute(Api api, ApiCall call, CancellationToken ct)
     {
         if (call.Method != "GET" || string.IsNullOrEmpty(call.Path) || call.Body != null)
             return await ApiRelay.Execute(api, call, ct);
-        var key = (api, call.Path);
+        var path = call.Path;
+        if (path.Length <= 8192 && path.StartsWith(Api.Root.AbsoluteUri, StringComparison.Ordinal))
+        {
+            var relative = path[Api.Root.AbsoluteUri.Length..];
+            if (relative.StartsWith("file/", StringComparison.Ordinal) || relative.StartsWith("image/", StringComparison.Ordinal))
+                path = relative;
+        }
+        var key = (api, path);
         var pending = lookups.GetOrAdd(key, _ => new Lazy<Task<ApiReply>>(() => Read(api, call, ct)));
         try { return await pending.Value; }
         finally { lookups.TryRemove(new KeyValuePair<(Api, string), Lazy<Task<ApiReply>>>(key, pending)); }
     }
 
-    // A client refresh can confirm a join missed during an upstream reconnect.
-    // Only observe the server's own authenticated friends response, once per GET.
+    // A paired client's refresh can reveal a change before the scheduled poll.
+    // Only observe authenticated VRChat replies, once per shared GET.
     private async Task<ApiReply> Read(Api api, ApiCall call, CancellationToken ct)
     {
         var requested = DateTime.UtcNow;
         var session = state.InstanceSession;
-        var reply = await ApiRelay.Execute(api, call, ct);
+        var reply = await ApiRelay.Execute(api, call, ct, Media);
         if (reply.Status != 200 || reply.Bytes != null || !Uri.TryCreate(Api.Root, call.Path, out var uri) ||
-            uri.IdnHost != Api.Root.IdnHost || uri.AbsolutePath != Api.Root.AbsolutePath + "auth/user/friends")
+            !Api.Root.IsBaseOf(uri))
             return reply;
         lock (gate) if (current != api) return reply;
         try
         {
-            if (JsonNode.Parse(reply.Body) is not JsonArray friends) return reply;
-            bool offline = System.Web.HttpUtility.ParseQueryString(uri.Query)["offline"] == "true";
-            using var db = new SqliteConnection(state.Connection);
-            db.Open();
-            using var tx = db.BeginTransaction();
-            var now = DateTime.UtcNow;
-            foreach (var friend in friends.OfType<JsonObject>())
+            var path = uri.AbsolutePath[Api.Root.AbsolutePath.Length..];
+            if (path == "auth/user/friends" && JsonNode.Parse(reply.Body) is JsonArray friends)
             {
-                var id = friend.Text("id");
-                if (!ProfileFeed.ValidId(id) || id == state.Account) continue;
-                using var cmd = db.CreateCommand();
-                cmd.Transaction = tx;
-                cmd.Parameters.AddWithValue("@id", id);
-                InstanceTimers.Observe(state, cmd, now, offline ? "friend-offline" : null, friend, requested: requested);
+                bool offline = System.Web.HttpUtility.ParseQueryString(uri.Query)["offline"] == "true";
+                Profiles.SnapshotPage(friends, requested, DateTime.UtcNow, offline: offline, expectedSession: session);
             }
-            if (session == state.InstanceSession) tx.Commit();
+            else if (path.Split('/') is ["users" or "profile", var id] && ProfileFeed.ValidId(id) &&
+                     JsonNode.Parse(reply.Body) is JsonObject profile && profile.Text("id") == id)
+            {
+                // A user lookup alone never establishes friendship. The collector
+                // requires an existing friend observed during this tracking session.
+                Profiles.SnapshotPage(new JsonArray(profile), requested, DateTime.UtcNow,
+                    publicProfile: true, expectedSession: session);
+            }
         }
         catch (Exception ex) when (ex is SqliteException or JsonException or InvalidOperationException)
         {
-            // A timer write failure must not discard a valid friend list.
+            // A tracking write failure must not discard a valid API reply.
         }
         return reply;
     }

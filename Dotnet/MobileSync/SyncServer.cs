@@ -26,6 +26,7 @@ internal sealed class SyncServer : IDisposable
     internal string Code { get; }
     internal Task Completion { get; }
     private readonly bool headless;
+    internal bool TracksFriendProfiles { get; init; }
     internal Func<bool>? IsFeedTracking { get; init; }
     internal Func<string, System.IO.Stream, CancellationToken, Task>? ServeGateway { get; init; }
     internal string? SyncOnlyToken { get; init; }
@@ -170,7 +171,8 @@ internal sealed class SyncServer : IDisposable
             {
                 Status = "Merging phone and PC history";
                 using var db = database.Open();
-                var merge = new DatabaseMerge(db, account, headless && request.Desktop, request.Revisions);
+                var merge = new DatabaseMerge(db, account, headless && request.Desktop, request.Revisions,
+                    serverProfiles: headless && TracksFriendProfiles);
                 await Protocol.Write(tls, JsonSerializer.SerializeToUtf8Bytes(
                     new Handshake(account, merge.Identity(), request.Revisions), SyncJson.Default.Handshake), 1024, ct);
                 await merge.Server(tls, timeout);

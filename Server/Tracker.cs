@@ -9,7 +9,7 @@ internal sealed class Tracker(State state)
 {
     internal volatile string Status = "disabled";
     internal readonly ApiGateway Gateway = new(state);
-    internal readonly ProfileFeed Profiles = new(state);
+    internal ProfileFeed Profiles => Gateway.Profiles;
     internal readonly PresenceFeed Presence = new(state);
     internal bool RecordingFeed => Status == "connected" && Profiles.Status == "running";
     private readonly SessionStore sessions = new(state);
@@ -223,6 +223,10 @@ internal sealed class Tracker(State state)
         if (content is JsonValue) content = JsonNode.Parse(content.ToString());
         if (content is not JsonObject obj) return;
         var user = obj["user"];
+        if (user != null && user is not JsonObject) return;
+        // A re-add can carry only userId. Clear the prior removal marker so
+        // the next live profile establishes a fresh baseline without a poll.
+        if (type == "friend-add" && user == null) user = new JsonObject();
         var id = obj.Text("userId");
         if (id.Length == 0) id = user.Text("id");
         if (!ProfileFeed.ValidId(id) || id == state.Account || (user.Text("id") is { Length: > 0 } uid && uid != id)) return;
@@ -234,7 +238,8 @@ internal sealed class Tracker(State state)
         cmd.Transaction = tx;
         cmd.Parameters.AddWithValue("@id", id);
         cmd.Parameters.AddWithValue("@at", utc.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture));
-        var display = user.Text("displayName");
+        var display = user?["displayName"] is JsonValue value && value.TryGetValue<string>(out var label) &&
+            !string.IsNullOrWhiteSpace(label) ? label : "";
         if (display.Length == 0)
         {
             cmd.CommandText = $"SELECT display_name FROM {p}_friend_log_current WHERE user_id=@id";
@@ -247,15 +252,10 @@ internal sealed class Tracker(State state)
         Presence.Observe(cmd, type, location, user.Text("state"));
         InstanceTimers.Observe(state, cmd, utc, type, user as JsonObject,
             obj.ContainsKey("location") ? obj.Text("location") : null);
-        if (display != id && type != "friend-delete")
-        {
-            cmd.CommandText = $"INSERT INTO {p}_friend_log_current(user_id,display_name) VALUES(@id,@name) ON CONFLICT(user_id) DO UPDATE SET display_name=excluded.display_name";
-            cmd.ExecuteNonQuery();
-        }
         if (type == "friend-delete") Profiles.Remove(cmd, utc);
         else if (user is JsonObject profile)
         {
-            Profiles.Observe(cmd, profile, utc);
+            Profiles.Observe(cmd, profile, utc, added: type == "friend-add");
             // A single event can carry several changes. Preserve fields omitted
             // from partial updates, including a description-only edit.
             if (type is not ("friend-offline" or "friend-add") && profile.Text("status") != "offline" &&

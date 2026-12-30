@@ -10,6 +10,8 @@ namespace VRCX.Server;
 internal sealed class State(string root, string account, IPAddress host, string? domain = null)
 {
     internal const int Port = 47853;
+    private const int DefaultMediaCacheMiB = 10 * 1024;
+    internal int MediaCacheMiB { get; init; } = DefaultMediaCacheMiB;
     internal string Account => account;
     internal IPAddress Host => host;
     internal string? Domain => domain;
@@ -37,6 +39,10 @@ internal sealed class State(string root, string account, IPAddress host, string?
 
     internal static State Load()
     {
+        var cacheMiB = DefaultMediaCacheMiB;
+        if (Environment.GetEnvironmentVariable("VRCX_MEDIA_CACHE_MB") is { } cache &&
+            (!int.TryParse(cache, out cacheMiB) || cacheMiB is < 0 or > 65536))
+            throw new InvalidDataException("Set VRCX_MEDIA_CACHE_MB to 0 through 65536 MiB.");
         var user = Environment.GetEnvironmentVariable("VRCX_ACCOUNT") ?? "";
         if (!user.StartsWith("usr_", StringComparison.Ordinal) || !Guid.TryParseExact(user[4..], "D", out _))
             throw new InvalidDataException("Set VRCX_ACCOUNT to your VRChat usr_ UUID.");
@@ -45,11 +51,11 @@ internal sealed class State(string root, string account, IPAddress host, string?
         {
             if (!Protocol.IsDomain(name))
                 throw new InvalidDataException("Set VRCX_DOMAIN to a hostname such as sync.example.com without URL, path or port.");
-            return new(root, user, IPAddress.Loopback, name);
+            return new(root, user, IPAddress.Loopback, name) { MediaCacheMiB = cacheMiB };
         }
         if (!IPAddress.TryParse(Environment.GetEnvironmentVariable("VRCX_HOST"), out var ip) || !Protocol.IsLan(ip))
             throw new InvalidDataException("Set VRCX_HOST to the private IPv4 address clients use to reach Docker.");
-        return new(root, user, ip);
+        return new(root, user, ip) { MediaCacheMiB = cacheMiB };
     }
 
     internal void Initialize()
@@ -96,6 +102,10 @@ internal sealed class State(string root, string account, IPAddress host, string?
                 user_id TEXT PRIMARY KEY, snapshot TEXT NOT NULL, observed INTEGER NOT NULL,
                 session TEXT NOT NULL, refresh INTEGER NOT NULL, image TEXT, thumbnail TEXT
             );
+            -- Queue pre-upgrade profiles for the paced worker. New snapshots
+            -- include TrustLevel even when its value is still unknown (null).
+            UPDATE tracker_profiles SET refresh=0
+            WHERE session<>'' AND refresh>0 AND json_type(snapshot,'$.TrustLevel') IS NULL;
             CREATE TABLE IF NOT EXISTS tracker_avatars (
                 seq INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, display_name TEXT NOT NULL,
                 created_at TEXT NOT NULL, image TEXT NOT NULL, thumbnail TEXT NOT NULL,

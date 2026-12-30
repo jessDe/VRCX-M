@@ -28,12 +28,14 @@ internal static class ApiRelay
     private static bool MediaUri(Uri uri) => Https(uri) &&
         uri.IdnHost is "files.vrchat.cloud" or "assets.vrchat.com" or "d348imysud55la.cloudfront.net";
 
-    private static string? ImageFormat(ReadOnlySpan<byte> data)
+    private static string? MediaFormat(ReadOnlySpan<byte> data)
     {
         if (data.Length >= 8 && data[0] == 137 && data[1..].StartsWith("PNG\r\n\x1a\n"u8)) return "image/png";
         if (data.Length >= 3 && data[0] == 255 && data[1] == 216 && data[2] == 255) return "image/jpeg";
         if (data.StartsWith("GIF87a"u8) || data.StartsWith("GIF89a"u8)) return "image/gif";
         if (data.StartsWith("RIFF"u8) && data.Length >= 12 && data.Slice(8, 4).SequenceEqual("WEBP"u8)) return "image/webp";
+        if (data.Length >= 12 && (data[4..].StartsWith("ftypavif"u8) || data[4..].StartsWith("ftypavis"u8))) return "image/avif";
+        if (data.StartsWith("OggS"u8)) return "audio/ogg";
         return null;
     }
 
@@ -162,7 +164,8 @@ internal static class ApiRelay
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException) { return null; }
     }
 
-    internal static async Task<ApiReply> Execute(Api api, ApiCall call, CancellationToken ct)
+    internal static async Task<ApiReply> Execute(Api api, ApiCall call, CancellationToken ct,
+        MediaCache? cache = null, HttpClient? downloads = null)
     {
         var denied = Error(403, "This operation is unavailable through Docker.");
         if (call.Method is not ("GET" or "POST" or "PUT" or "DELETE" or "PATCH") ||
@@ -186,6 +189,19 @@ internal static class ApiRelay
             if (!Allowed(path, call.Method, api.UserId)) return denied;
             var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
             if (query.AllKeys.Any(key => key != null && Secret(key))) return denied;
+        }
+
+        // Check the route and session before reading local bytes. Key a CDN
+        // redirect by the original, versioned VRChat URL, never by its target.
+        var source = uri;
+        if (call.Method != "GET" || call.Body != null ||
+            !(media || path.StartsWith("file/", StringComparison.Ordinal) || path.StartsWith("image/", StringComparison.Ordinal)))
+            cache = null;
+        if (cache?.Read(source) is { } cached && MediaFormat(cached) is { } format)
+        {
+            if (Sensitive(cached, api.Session, api.TrustedCookie?.Value))
+                return Error(502, "VRChat returned an invalid session response.");
+            return new(200, "", format, cached);
         }
 
         for (var hop = 0; hop <= 3; hop++)
@@ -217,7 +233,9 @@ internal static class ApiRelay
 
             var session = api.Session;
             var trusted = api.TrustedCookie?.Value;
-            using var response = media || statusPage ? await Media.SendAsync(request, ct) : await api.SendAuthenticated(request, ct);
+            using var response = media || statusPage
+                ? await (downloads ?? Media).SendAsync(request, ct)
+                : await api.SendAuthenticated(request, ct);
             var status = (int)response.StatusCode;
             if (!media && !statusPage && status == 401)
                 return Error(503, "Docker is checking the VRChat session. Try again shortly.");
@@ -227,6 +245,7 @@ internal static class ApiRelay
                 // redirect a write, and validate every hop before opening the connection.
                 if (call.Method != "GET" || response.Headers.Location is not { } target ||
                     !Uri.TryCreate(uri, target, out var next) || !MediaUri(next)) return denied;
+                if (response.Headers.CacheControl is { NoStore: true } or { NoCache: true }) cache = null;
                 uri = next;
                 media = true;
                 continue;
@@ -243,7 +262,9 @@ internal static class ApiRelay
                 var bytes = await response.Content.ReadAsByteArrayAsync(ct);
                 if (Sensitive(bytes, session, trusted) || (changed && Sensitive(bytes, current, device)))
                     return Error(502, "VRChat returned an invalid session response.");
-                return new(status, "", ImageFormat(bytes) ?? mime ?? "application/octet-stream", bytes);
+                var detected = MediaFormat(bytes);
+                if (detected != null) cache?.Store(source, bytes, response);
+                return new(status, "", detected ?? mime ?? "application/octet-stream", bytes);
             }
             var data = await response.Content.ReadAsStringAsync(ct);
             if (data.Length == 0) return new(status, "", mime);

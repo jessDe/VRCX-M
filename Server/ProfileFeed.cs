@@ -12,7 +12,7 @@ namespace VRCX.Server;
 internal sealed partial class ProfileFeed(State state)
 {
     private readonly string prefix = DatabaseMerge.Prefix(state.Account);
-    private string session = Guid.NewGuid().ToString("N");
+    private volatile string session = Guid.NewGuid().ToString("N");
     internal volatile string Status = "waiting for login";
 
     private sealed class Snapshot
@@ -25,6 +25,7 @@ internal sealed partial class ProfileFeed(State state)
         public string? Direct { get; set; }
         public string? Candidate { get; set; }
         public string? Name { get; set; }
+        public string? TrustLevel { get; set; }
     }
 
     internal static bool ValidId(string id) => id.StartsWith("usr_", StringComparison.Ordinal)
@@ -69,8 +70,9 @@ internal sealed partial class ProfileFeed(State state)
     }
 
     internal void Observe(SqliteCommand cmd, JsonObject user, DateTime utc,
-        DateTime? requested = null, bool publicProfile = false)
+        DateTime? requested = null, bool publicProfile = false, bool added = false)
     {
+        if (user["isFriend"] is JsonValue flag && flag.TryGetValue<bool>(out var friend) && !friend) return;
         cmd.CommandText = "SELECT snapshot,observed,refresh,session FROM tracker_profiles WHERE user_id=@id";
         var s = new Snapshot();
         long refresh = 0;
@@ -78,7 +80,8 @@ internal sealed partial class ProfileFeed(State state)
         {
             if (row.Read())
             {
-                if (requested.HasValue && row.GetInt64(1) > requested.Value.Ticks) return;
+                if (row.GetInt64(1) > (requested ?? utc).Ticks) return;
+                if (row.GetString(3) == "" && requested == null && !added) return;
                 if (publicProfile && row.GetString(3) != session) return;
                 s = JsonSerializer.Deserialize<Snapshot>(row.GetString(0))!;
                 refresh = row.GetInt64(2);
@@ -86,8 +89,7 @@ internal sealed partial class ProfileFeed(State state)
             else if (publicProfile) return;
         }
 
-        s.Name = Field(user, "displayName") is { Length: > 0 } name ? name : s.Name;
-        if (s.Name != null) cmd.Parameters["@name"].Value = s.Name;
+        ObserveFriendLog(cmd, user, s, limited: requested.HasValue && !publicProfile);
         var bio = Field(user, "bio");
         var links = LinkList(user);
         // Missing and explicitly empty values have different meanings. Learning
@@ -107,7 +109,7 @@ internal sealed partial class ProfileFeed(State state)
         }
         s.Bio = bio ?? s.Bio;
         s.Links = links ?? s.Links;
-        if (publicProfile || (bio != null && links != null && refresh == 0))
+        if (publicProfile || (bio != null && links != null && s.TrustLevel != null && refresh == 0))
             refresh = utc.AddDays(1).Ticks;
 
         var banner = Image(user, "bannerUrl");

@@ -280,8 +280,14 @@ internal static class TestFeed
         ProfileChange(db, "usr_profile_sync", "DisplayName", 0, "A", "B", 1);
         ProfileChange(db, "usr_profile_sync", "TrustLevel", 787, "C", "D", 1);
 
+        // No sync listener or client database exists when these changes occur.
+        Event("friend-update", new { displayName = "Before", tags = new[] { "system_trust_basic" } }, "usr_unattended");
+        Event("friend-update", new { displayName = "After", tags = new[] { "system_trust_known" } }, "usr_unattended");
+        Count(db, "usr1_friend_log_history WHERE user_id='usr_unattended'", 2);
+
         using var server = new SyncServer(IPAddress.Loopback, 0, state.Account, state.Connection,
-            state.Certificate(), state.Read("token"), state.Host) { IsFeedTracking = () => tracker.RecordingFeed };
+            state.Certificate(), state.Read("token"), state.Host)
+            { TracksFriendProfiles = true, IsFeedTracking = () => tracker.RecordingFeed };
         var peer = Pairing.Parse(server.Code) with { Host = IPAddress.Loopback };
         void ObserveLogin(SqliteConnection connection, string fraction)
         {
@@ -308,6 +314,12 @@ internal static class TestFeed
                 InsertFriend(replica, "usr_sync", "Friend", desktop ? 120 : 60, 1);
                 ProfileChange(replica, "usr_profile_sync", "DisplayName", 787, "A", "B", 1);
                 ProfileChange(replica, "usr_profile_sync", "TrustLevel", 0, "C", "D", 1);
+                if (desktop)
+                {
+                    using var oldDirectory = replica.CreateCommand();
+                    oldDirectory.CommandText = "INSERT INTO usr1_friend_log_current VALUES('usr_unattended','Before','New User',77)";
+                    oldDirectory.ExecuteNonQuery();
+                }
                 tracker.Status = "connected";
                 tracker.Profiles.Status = "running";
                 if ((await peer.SyncAsync(Library.Empty, timeout.Token)).Data.FeedTracking)
@@ -325,6 +337,11 @@ internal static class TestFeed
                     Count(db, "usr1_friend_log_history WHERE user_id='usr_sync'", 1);
                     Count(replica, "usr1_friend_log_history WHERE user_id='usr_profile_sync'", 2);
                     Count(db, "usr1_friend_log_history WHERE user_id='usr_profile_sync'", 2);
+                    Count(replica, "usr1_friend_log_history WHERE user_id='usr_unattended'", 2);
+                    Count(replica, "usr1_friend_log_history WHERE user_id='usr_unattended' AND type='DisplayName' AND previous_display_name='Before' AND display_name='After'", 1);
+                    Count(replica, "usr1_friend_log_history WHERE user_id='usr_unattended' AND type='TrustLevel' AND previous_trust_level='New User' AND trust_level='User'", 1);
+                    if (desktop)
+                        Count(db, "usr1_friend_log_current WHERE user_id='usr_unattended' AND display_name='After' AND trust_level='User' AND friend_number=77", 1);
                     Count(replica, "usr1_feed_avatar", 4);
                     Count(replica, "usr1_feed_bio", 3);
                     Count(replica, "tracker_profiles", 0);

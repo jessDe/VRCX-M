@@ -14,6 +14,7 @@ internal static class TestGateway
     private const string Session = "fake-token";
     private const string Profile = """{"bio":"Updated on phone"}""";
     private const string Multipart = "multipart/form-data; boundary=example";
+    private const string ImagePath = "file/file_Test/1/file";
     private static readonly byte[] Image = [137, 80, 78, 71, 13, 10, 26, 10, 0, 255];
     private static readonly byte[] Upload =
     [
@@ -52,14 +53,18 @@ internal static class TestGateway
                     return new HttpResponseMessage(HttpStatusCode.Unauthorized);
                 case ("GET", "/api/1/auth/user/friends?n=50"):
                     return Json(new[] {
-                        new { id = "usr_visible", location = "wrld_a:123~hidden(usr_friend)" },
-                        new { id = "usr_hidden", location = "private" }
+                        new { id = "usr_visible", displayName = "Visible", location = "wrld_a:123~hidden(usr_friend)" },
+                        new { id = "usr_hidden", displayName = "Hidden", location = "private" }
                     });
+                case ("GET", "/api/1/users/usr_visible"):
+                    return Json(new { id = "usr_visible", displayName = "Renamed", tags = new[] { "system_trust_basic" } });
+                case ("GET", "/api/1/profile/usr_visible"):
+                    return Json(new { id = "usr_visible", trustTags = new[] { "system_trust_known" } });
                 case ("GET", "/api/1/users/usr_simultaneous"):
                     Interlocked.Increment(ref Lookups);
                     Started.TrySetResult();
                     await Release.Task.WaitAsync(ct);
-                    return Json(new { id = "usr_simultaneous" });
+                    return Json(new { id = "usr_simultaneous", displayName = "Not a friend", tags = new[] { "system_trust_known" } });
                 case ("PUT", "/api/1/file/file_Test/1/file/start"):
                     return Json(new { url = "https://example.s3.amazonaws.com/test.png?temporary=private" });
                 case ("POST", "/api/1/invite/usr_other"):
@@ -74,13 +79,48 @@ internal static class TestGateway
                         !(await request.Content.ReadAsByteArrayAsync(ct)).SequenceEqual(Upload))
                         throw new Exception("Changed multipart content");
                     return Json(new { id = "file_Test" });
-                case ("GET", "/api/1/file/file_Test/1/file"):
+                case ("GET", "/api/1/" + ImagePath):
+                case ("GET", "/api/1/file/file_Test/2/file"):
+                case ("GET", "/api/1/image/file_Test/1/128"):
+                case ("GET", "/api/1/image/file_Test/1/256"):
+                case ("GET", "/api/1/file/file_Private/1/file"):
                     var image = new ByteArrayContent(Image);
                     image.Headers.ContentType = new("application/octet-stream");
-                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = image };
+                    var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = image };
+                    if (uri.AbsolutePath == "/api/1/file/file_Private/1/file")
+                        response.Headers.CacheControl = new() { NoStore = true };
+                    return response;
                 default: throw new Exception("Unexpected API request");
             }
         }
+    }
+
+    private static async Task CheckImages(Fixture upstream, Pairing pc, Pairing phone, Pairing syncOnly, CancellationToken ct)
+    {
+        async Task Fetch(Pairing client, string path)
+        {
+            var image = await client.CallAsync(path, ct: ct);
+            if (image.Status != 200 || image.ContentType != "image/png" || image.Bytes == null || !image.Bytes.SequenceEqual(Image))
+                throw new Exception($"Image relay failed for {path} with status {image.Status} and type {image.ContentType}");
+        }
+
+        foreach (var path in new[] { ImagePath, "file/file_Test/2/file", "image/file_Test/1/128", "image/file_Test/1/256" })
+        {
+            // Sequential requests rule out in-flight deduplication as the reason for reuse.
+            var before = upstream.Calls;
+            await Fetch(pc, path);
+            if (upstream.Calls != before + 1) throw new Exception("Mixed file versions or thumbnail dimensions");
+            await Fetch(phone, "https://api.vrchat.cloud/api/1/" + path);
+            if (upstream.Calls != before + 1) throw new Exception("Phone did not reuse the Docker image cache");
+        }
+        var calls = upstream.Calls;
+        var denied = await syncOnly.CallAsync(ImagePath, ct: ct);
+        if (denied.Status != 403 || denied.Bytes != null || upstream.Calls != calls)
+            throw new Exception("Sync-only pairing could read a cached image");
+        await Fetch(pc, "file/file_Private/1/file");
+        await Fetch(phone, "file/file_Private/1/file");
+        if (upstream.Calls != calls + 2) throw new Exception("Stored an image marked no-store");
+        Console.WriteLine("Passed shared Docker images, independent versions and sizes, no-store and sync-only access checks");
     }
 
     private static async Task CheckEvents(State state, ApiGateway gateway, Pairing pc, Pairing phone, CancellationToken ct)
@@ -189,9 +229,7 @@ internal static class TestGateway
             if (profile.Status != 200 || !profile.Body.Contains("Updated on phone")) throw new Exception("Profile update failed");
             var upload = await pc.CallAsync("file/image", "POST", Convert.ToBase64String(Upload), ct, Multipart);
             if (upload.Status != 200 || !upload.Body.Contains("file_Test")) throw new Exception("Upload failed");
-            var image = await phone.CallAsync("file/file_Test/1/file", ct: ct);
-            if (image.Status != 200 || image.ContentType != "image/png" || image.Bytes == null || !image.Bytes.SequenceEqual(Image))
-                throw new Exception("Image relay failed");
+            await CheckImages(upstream, pc, phone, old, ct);
             var start = await pc.CallAsync("file/file_Test/1/file/start", "PUT", "{}", ct);
             using var grant = JsonDocument.Parse(start.Body);
             var uploadPath = grant.RootElement.GetProperty("url").GetString()!;
@@ -209,6 +247,9 @@ internal static class TestGateway
             if ((await phone.CallAsync("users/usr_simultaneous", ct: ct)).Status != 200 || upstream.Lookups != 2)
                 throw new Exception("Stale profile cached");
             await CheckEvents(state, gateway, pc, phone, ct);
+            if ((await pc.CallAsync("users/usr_visible", ct: ct)).Status != 200 ||
+                (await phone.CallAsync("profile/usr_visible", ct: ct)).Status != 200)
+                throw new Exception("Relayed friend lookup failed");
 
             var calls = upstream.Calls;
             foreach (var path in new[]
@@ -239,7 +280,9 @@ internal static class TestGateway
             }
             if (upstream.Calls != calls) throw new Exception("Unpaired request reached VRChat");
         }
-        if ((await phone.CallAsync("config", ct: ct)).Status != 503) throw new Exception("Detached session still usable");
+        var detached = await phone.CallAsync(ImagePath, ct: ct);
+        if (detached.Status != 503 || detached.Bytes != null || (await phone.CallAsync("config", ct: ct)).Status != 503)
+            throw new Exception("Detached session still usable");
         Console.WriteLine("Passed Docker API relay, profile, image upload/download, dual event streams, pairing, privacy and offline handling");
     }
 }

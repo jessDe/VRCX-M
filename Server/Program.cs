@@ -61,10 +61,12 @@ try
     }
     state.Initialize();
     var tracker = new Tracker(state);
+    if (tracking) tracker.Gateway.Media.Initialize();
     using var server = new SyncServer(state.Domain == null ? IPAddress.Any : null, State.Port, state.Account, state.Connection,
         state.Certificate(), state.Read("account-token"), state.Host)
     {
         SyncOnlyToken = state.Read("token"),
+        TracksFriendProfiles = tracking,
         IsFeedTracking = () => tracking && tracker.RecordingFeed,
         ServeGateway = tracker.Gateway.Serve
     };
@@ -78,7 +80,8 @@ try
             if (listener.IsCompleted) throw new InvalidDataException("Sync listener stopped.");
             if (background.IsFaulted) throw new InvalidDataException("Activity tracker stopped.");
             var profiles = tracking ? $" Profile tracking: {tracker.Profiles.Status}. Automatic sign-in: {tracker.RenewalStatus}." : "";
-            state.Save("health", $"Sync: {server.Status}. VRChat tracking: {tracker.Status}." + profiles);
+            var cache = tracking ? $" Media cache: {tracker.Gateway.Media.Status}." : "";
+            state.Save("health", $"Sync: {server.Status}. VRChat tracking: {tracker.Status}." + profiles + cache);
             await Task.Delay(TimeSpan.FromSeconds(5), ct);
         }
     }
